@@ -132,6 +132,45 @@ def test_user_confirmed_existing_item_is_never_flagged_for_replacement(app):
     assert result.replaced_existing_labels == []
 
 
+def test_add_extra_categories_pulls_in_a_category_beyond_the_room_types_own_list(app):
+    # bedroom's own list is bed/cabinet/lighting/decor (ALL_CATEGORIES_PRIORITY
+    # order: sofa, bed, table, chair, cabinet, shelf, lighting, rug, curtain,
+    # decor) — "sofa" is the first category outside that list and not already
+    # covered by the fixture's one existing item (Old Wardrobe -> cabinet).
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        baseline = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+        )
+        with_extra = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+            add_extra_categories=1,
+        )
+    baseline_categories = {i.category for i in baseline.items}
+    extra_categories = {i.category for i in with_extra.items}
+    assert "sofa" not in baseline_categories
+    assert extra_categories == baseline_categories | {"sofa"}
+
+
+def test_forced_categories_adds_an_item_even_when_category_already_covered(app):
+    # bedroom_small_scandinavian's "Old Wardrobe" already covers "cabinet",
+    # and preferred_style matches detected_style, so cabinet would normally
+    # never appear (see test_existing_furniture_suppresses_matching_category_need).
+    # forced_categories must add it anyway, as a plain "add", not "replace".
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+            forced_categories=["cabinet"],
+        )
+    cabinet_items = [i for i in result.items if i.category == "cabinet"]
+    assert len(cabinet_items) == 1
+    assert cabinet_items[0].action == "add"
+
+
 def test_zero_budget_still_returns_a_closest_fit_flagged_over(app):
     fixture = FIXTURES["office_contemporary_empty"]
     with _db(app) as db:

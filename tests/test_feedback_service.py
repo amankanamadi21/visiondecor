@@ -80,3 +80,33 @@ def test_wall_color_none_without_the_word_wall():
 def test_wall_color_none_when_no_recognized_color_word():
     deltas = parse_feedback("make the walls look nicer", ITEMS, current_budget=50000)
     assert deltas["wall_color"] is None
+
+
+def test_storage_requested_detected():
+    deltas = parse_feedback("i require storage space", ITEMS, current_budget=50000)
+    assert deltas["storage_requested"] is True
+
+
+def test_storage_requested_synonyms():
+    assert parse_feedback("I need a wardrobe", ITEMS, current_budget=50000)["storage_requested"] is True
+    assert parse_feedback("more closet space please", ITEMS, current_budget=50000)["storage_requested"] is True
+
+
+def test_storage_requested_false_by_default():
+    deltas = parse_feedback("make it more industrial", ITEMS, current_budget=50000)
+    assert deltas["storage_requested"] is False
+
+
+def test_storage_request_does_not_also_trigger_generic_crowding_more():
+    # Regression guard (2026-10-14): "add more storage space" matches the
+    # generic \badd more\b crowding pattern too, but that phrase is
+    # specifically about storage, not a second, unrelated signal.
+    deltas = parse_feedback("add more storage space", ITEMS, current_budget=50000)
+    assert deltas["storage_requested"] is True
+    assert deltas["crowding_shift"] is None
+
+
+def test_crowding_shift_more_still_works_without_storage_words():
+    deltas = parse_feedback("add more furniture please", ITEMS, current_budget=50000)
+    assert deltas["crowding_shift"] == "more"
+    assert deltas["storage_requested"] is False

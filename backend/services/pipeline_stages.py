@@ -212,12 +212,22 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             .order_by(Feedback.created_at.desc())
             .first()
         )
-        excluded_ids, forced_keep_ids, drop_categories, wall_color = [], [], 0, None
+        excluded_ids, forced_keep_ids, drop_categories, add_categories, forced_categories, wall_color = (
+            [], [], 0, 0, [], None
+        )
         if latest_feedback is not None and latest_feedback.structured_deltas:
             deltas = latest_feedback.structured_deltas
             excluded_ids = deltas.get("remove_item_ids") or []
             forced_keep_ids = deltas.get("keep_item_ids") or []
             drop_categories = 1 if deltas.get("crowding_shift") == "less" else 0
+            # Symmetric with drop_categories above (decision D024 extension,
+            # 2026-10-14) — "more furniture"/"add more X" previously parsed
+            # fine but had NO effect on generation at all; found live via a
+            # user's real feedback round-trip.
+            add_categories = 1 if deltas.get("crowding_shift") == "more" else 0
+            # "I need storage space" forces an additional cabinet even if one
+            # already exists — see generate_recommendation's forced_categories.
+            forced_categories = ["cabinet"] if deltas.get("storage_requested") else []
             # Only ever reaches the visualization prompt (below) — there is
             # no "wall" catalog item, so this has no effect on recommendation
             # or layout scoring at all.
@@ -234,6 +244,8 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             excluded_catalog_ids=excluded_ids,
             forced_keep_ids=forced_keep_ids,
             drop_lowest_priority_categories=drop_categories,
+            add_extra_categories=add_categories,
+            forced_categories=forced_categories,
         )
         report_progress(45)
 

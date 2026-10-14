@@ -2078,6 +2078,69 @@ heaviest test runs TWO full generate cycles (~17s alone, confirmed by isolated r
 Bumped that one test's timeout to 60s, matching its actual, now-understood weight, rather than
 guessing or inflating every test's timeout uniformly.
 
+## Two real feedback gaps found via actual use, fixed — 2026-10-14
+
+A real user session surfaced two separate problems in the same feedback exchange: "i require
+storage space" → "No specific change was detected," then "add more storage space" → "Filling the
+room with more furniture," with nothing actually changing either time.
+
+**Bug 1, confirmed in code before touching anything:** `crowding_shift == "more"` was correctly
+*detected* by the parser but had **zero effect downstream** —
+`backend/services/pipeline_stages.py` only ever checked `== "less"` (drops the lowest-priority
+category); there was no corresponding branch for `"more"` at all. The chat confirmed an action
+("Filling the room with more furniture") that the pipeline never actually performed. A real,
+reproducible no-op, not a misunderstanding or a caching issue.
+
+**Gap 2:** there was no way to request a *specific* category via feedback at all — only keep/remove
+by name, style, budget, crowding, and (since 2026-09-18) wall color. "Storage" matched nothing.
+
+Both required a real design decision before fixing (what "more furniture" and "storage" concretely
+add), presented to the user rather than silently decided:
+- **"More furniture" → add one extra category beyond the room type's own list**, symmetric with
+  "less crowded" trimming one off the end. `ai/recommendation/needs.py` gained
+  `ALL_CATEGORIES_PRIORITY` (reusing `CATEGORY_BUDGET_SHARE`'s own key order — sofa, bed, table,
+  chair, cabinet, shelf, lighting, rug, curtain, decor) and `add_extra` support in
+  `needed_categories()`; `ai/recommendation/scoring.py`'s `generate_recommendation()` gained the
+  matching `add_extra_categories` param, implemented inline (the function doesn't actually call
+  `needed_categories()` — it reimplements the coverage check directly to support "replace" — so the
+  fix mirrors that logic rather than introducing an unused call site).
+- **"Storage" → force an additional cabinet regardless of existing coverage.** `generate_recommendation()`
+  gained `forced_categories`, scored as a plain `"add"` (never folded into the normal "already
+  covered, skip" check) — a real "I need more storage" is a standalone request, not a gap to
+  silently treat as already satisfied just because one cabinet exists.
+
+**Built:** `backend/services/feedback_service.py` — `storage_requested: bool` added to the
+structured-deltas schema (same pattern as `wall_color`), detected via a small fixed word list
+(`storage`, `wardrobe`, `closet` — deliberately mapping to exactly one catalog category, cabinet,
+not a fuzzy guess). Precision fix alongside it: "add more storage space" matches the existing
+generic `\badd more\b` crowding pattern too, so `storage_requested` now takes precedence — a storage
+request no longer ALSO triggers an unrelated extra category on top of the forced cabinet.
+`backend/services/pipeline_stages.py` wires both through from the latest `Feedback` row, same
+pattern as the existing deltas.
+
+**Also fixed, found only because real end-to-end verification was actually run (not just unit
+tests):** the Gemini feedback-parsing timeout set 2026-09-18 (`8000ms`) is now rejected outright by
+the API — `400 INVALID_ARGUMENT: "Manually set deadline 8s is too short. Minimum allowed deadline is
+10s."` — apparently a server-side minimum added since then. Every Gemini feedback call had been
+silently failing over to the rule-based parser as a result (harmless by design, but Gemini's
+free-text nuance was never actually engaging). Bumped to `12000ms` — not the bare 10000ms minimum,
+since a real call measured right at it (10.17s) came close enough to the floor that normal latency
+variance would intermittently time it out.
+
+**Frontend gap closed in the same pass:** `wall_color` (2026-09-18) had never actually been wired
+into `frontend/src/api/types.ts`'s `StructuredDeltas` or `FeedbackBox.tsx`'s `describeDeltas` — the
+backend/visualization side worked, but the chat confirmation never mentioned it, so a wall-color
+request looked like nothing happened even when it had. Added both `wall_color` and the new
+`storage_requested` together.
+
+**Tests:** `test_feedback_service.py` — storage detected and its synonyms, false by default, the
+"add more storage" precedence fix, confirms plain "add more furniture" still sets `crowding_shift`
+when no storage word is present. `test_recommendation.py` — `add_extra_categories` genuinely adds a
+category beyond the room type's list (not already needed or covered), `forced_categories` adds a
+cabinet even when one already exists and is correctly scored `"add"` not `"replace"`. Full live
+verification: a real `/generate` → `/feedback` ("i require storage space") → re-fetch round trip
+confirmed a real cabinet was added where none existed before.
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

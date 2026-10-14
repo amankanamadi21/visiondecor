@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ai.recommendation.color import color_match_score
-from ai.recommendation.needs import allocate_budget, categorize_existing
+from ai.recommendation.needs import ALL_CATEGORIES_PRIORITY, CATEGORY_KEYWORDS, ROOM_TYPE_CATEGORIES, allocate_budget, categorize_existing
 from ai.recommendation.rag import retrieve_principles
 from ai.recommendation.rationale import build_rationale
 from ai.room_analysis.room_model import RoomModel
@@ -170,19 +170,44 @@ def generate_recommendation(
     excluded_catalog_ids: list[int] | None = None,
     forced_keep_ids: list[int] | None = None,
     drop_lowest_priority_categories: int = 0,
+    add_extra_categories: int = 0,
+    forced_categories: list[str] | None = None,
 ) -> RecommendationResult:
-    """`excluded_catalog_ids`/`forced_keep_ids`/`drop_lowest_priority_categories`
-    exist for the D024 feedback loop (backend/services/pipeline_stages.py
-    reads the latest Feedback row and passes these through) — a fresh,
-    first-time call simply omits them."""
+    """`excluded_catalog_ids`/`forced_keep_ids`/`drop_lowest_priority_categories`/
+    `add_extra_categories`/`forced_categories` exist for the D024 feedback
+    loop (backend/services/pipeline_stages.py reads the latest Feedback row
+    and passes these through) — a fresh, first-time call simply omits them.
+
+    `add_extra_categories` (D024 extension, 2026-10-14 — "more furniture"
+    feedback): the symmetric inverse of `drop_lowest_priority_categories`.
+    Pulls in N categories beyond this room type's own list, in
+    ALL_CATEGORIES_PRIORITY order, skipping any already needed or already
+    covered by existing furniture.
+
+    `forced_categories` (D024 extension, 2026-10-14 — e.g. "I need storage
+    space"): explicitly-requested categories that get recommended as a
+    genuinely ADDITIONAL item even if the room already has one in that
+    category — a direct request like this is a real, standalone ask, not
+    just a gap to fill, so it's never skipped as "already covered"."""
     excluded_catalog_ids = set(excluded_catalog_ids or [])
     forced_keep_ids = list(forced_keep_ids or [])
+    forced_categories = list(forced_categories or [])
 
     existing_labels = [f.label for f in room.existing_furniture]
     covered = categorize_existing(room.room_type, existing_labels)
     needed = [category for category, matches in covered.items() if not matches]
     if drop_lowest_priority_categories > 0:
         needed = needed[: max(0, len(needed) - drop_lowest_priority_categories)]
+
+    if add_extra_categories > 0:
+        room_categories = set(ROOM_TYPE_CATEGORIES.get(room.room_type, ROOM_TYPE_CATEGORIES["other"]))
+        existing_text = " ".join(label.lower() for label in existing_labels)
+        extra_candidates = [
+            c for c in ALL_CATEGORIES_PRIORITY
+            if c not in room_categories and c not in needed
+            and not any(kw in existing_text for kw in CATEGORY_KEYWORDS.get(c, [c]))
+        ]
+        needed = needed + extra_candidates[:add_extra_categories]
 
     # No per-item style/color data exists for existing (detected) furniture —
     # only a room-level detected style — so a covered category is only
@@ -199,7 +224,14 @@ def generate_recommendation(
         if matches and style_mismatch and c not in needed and not any(label in confirmed_labels for label in matches)
     }
 
-    categories = needed + list(mismatched.keys())
+    # Explicitly-requested categories (e.g. "I need storage space") are
+    # scored as a plain additional "add", not folded into `needed`/
+    # `mismatched` — they must never be silently skipped as "already
+    # covered", which is exactly what `needed` already does for anything
+    # not explicitly forced.
+    forced = [c for c in forced_categories if c not in needed and c not in mismatched]
+
+    categories = needed + list(mismatched.keys()) + forced
     category_budgets = allocate_budget(budget, categories)
 
     free_area_cm2 = room.area_cm2 * (room.free_space_ratio if room.free_space_ratio is not None else DEFAULT_FREE_SPACE_RATIO)

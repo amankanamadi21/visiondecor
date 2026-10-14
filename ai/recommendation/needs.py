@@ -69,19 +69,45 @@ def categorize_existing(room_type: str, existing_labels: list[str]) -> dict[str,
     }
 
 
-def needed_categories(room_type: str, existing_labels: list[str], drop_lowest_priority: int = 0) -> list[str]:
+# The order ALL categories are pulled in when a room type's own list isn't
+# enough (decision D024 extension — "more furniture" feedback, 2026-10-14).
+# Reuses CATEGORY_BUDGET_SHARE's own key order rather than inventing a
+# second ordering to keep in sync.
+ALL_CATEGORIES_PRIORITY: list[str] = list(CATEGORY_BUDGET_SHARE.keys())
+
+
+def needed_categories(
+    room_type: str, existing_labels: list[str], drop_lowest_priority: int = 0, add_extra: int = 0
+) -> list[str]:
     """Categories this room type expects that aren't already covered by an
     existing furniture item.
 
     `drop_lowest_priority` (decision D024 — "less crowded" feedback):
     ROOM_TYPE_CATEGORIES is already ordered roughly by priority, so dropping
     from the end removes the least essential categories first (e.g. decor,
-    rug) rather than the ones a room actually needs (e.g. bed, sofa)."""
+    rug) rather than the ones a room actually needs (e.g. bed, sofa).
+
+    `add_extra` (decision D024 extension — "more furniture" feedback,
+    2026-10-14): the symmetric inverse. Pulls in categories beyond this
+    room type's own list, in ALL_CATEGORIES_PRIORITY order, skipping ones
+    already needed or already covered by existing furniture — genuinely
+    additional categories this room type doesn't normally get, not a
+    second item in one already being recommended."""
     covered = categorize_existing(room_type, existing_labels)
     needed = [category for category, matches in covered.items() if not matches]
 
     if drop_lowest_priority > 0:
         needed = needed[: max(0, len(needed) - drop_lowest_priority)]
+
+    if add_extra > 0:
+        room_categories = set(ROOM_TYPE_CATEGORIES.get(room_type, ROOM_TYPE_CATEGORIES["other"]))
+        existing_text = " ".join(label.lower() for label in existing_labels)
+        extra_candidates = [
+            c for c in ALL_CATEGORIES_PRIORITY
+            if c not in room_categories
+            and not any(kw in existing_text for kw in CATEGORY_KEYWORDS.get(c, [c]))
+        ]
+        needed = needed + extra_candidates[:add_extra]
 
     return needed
 

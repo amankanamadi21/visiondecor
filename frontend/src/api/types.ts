@@ -206,6 +206,8 @@ export interface StructuredDeltas {
   style_shift: Style | null;
   budget_delta: number | null;
   crowding_shift: "less" | "more" | null;
+  wall_color: string | null;
+  storage_requested: boolean;
   notes: string;
 }
 

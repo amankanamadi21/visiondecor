@@ -14,6 +14,11 @@ Both paths produce the SAME structured schema:
                                          # layout scoring at all — added 2026-09-18 after a user's
                                          # "change the wall paint to red" feedback correctly, but
                                          # unhelpfully, produced "no specific change was detected."
+      "storage_requested": bool,        # "I need storage space" — forces an additional cabinet
+                                         # into the recommendation even if one already exists (see
+                                         # generate_recommendation's forced_categories) — added
+                                         # 2026-10-14 after the same class of gap as wall_color:
+                                         # a real request the system had no way to act on at all.
       "notes": str,                     # anything the parser recognized but didn't structure
     }
 
@@ -46,6 +51,11 @@ _WALL_COLOR_WORDS = [
     "turquoise", "gold", "silver", "charcoal", "lavender", "mint",
 ]
 
+# Deliberately narrow — maps to exactly one catalog category (cabinet) so
+# "storage_requested" always means the same concrete thing downstream, not
+# a fuzzy guess at which of several storage-ish categories was meant.
+_STORAGE_WORDS = ["storage", "wardrobe", "closet"]
+
 
 def _extract_wall_color(text: str) -> str | None:
     if "wall" not in text:
@@ -55,13 +65,18 @@ def _extract_wall_color(text: str) -> str | None:
             return color
     return None
 
+
+def _extract_storage_requested(text: str) -> bool:
+    return any(re.search(rf"\b{word}\b", text) for word in _STORAGE_WORDS)
+
 BUDGET_DELTA_FRACTION = 0.15  # a fixed, documented heuristic — not user-tunable, not a model weight
 
 
 def _empty_deltas() -> dict:
     return {
         "keep_item_ids": [], "remove_item_ids": [], "style_shift": None,
-        "budget_delta": None, "crowding_shift": None, "wall_color": None, "notes": "",
+        "budget_delta": None, "crowding_shift": None, "wall_color": None,
+        "storage_requested": False, "notes": "",
     }
 
 
@@ -117,9 +132,15 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
     elif any(re.search(p, text) for p in _PRICIER_PATTERNS):
         deltas["budget_delta"] = round(current_budget * BUDGET_DELTA_FRACTION, 2)
 
+    deltas["storage_requested"] = _extract_storage_requested(text)
+
     if any(re.search(p, text) for p in _LESS_CROWDED_PATTERNS):
         deltas["crowding_shift"] = "less"
-    elif any(re.search(p, text) for p in _MORE_FULL_PATTERNS):
+    elif not deltas["storage_requested"] and any(re.search(p, text) for p in _MORE_FULL_PATTERNS):
+        # Skipped when storage_requested is already true: "add more storage
+        # space" matches \badd more\b too, but that phrase is specifically
+        # about storage, not a second, unrelated signal to also pull in an
+        # extra, unrelated category on top of the forced cabinet.
         deltas["crowding_shift"] = "more"
 
     deltas["wall_color"] = _extract_wall_color(text)
@@ -138,6 +159,7 @@ Respond with ONLY a JSON object with these exact keys:
 - budget_delta: a number (positive or negative) or null
 - crowding_shift: "less", "more", or null
 - wall_color: a single color word (e.g. "red") if the feedback asks to change the wall color/paint, or null
+- storage_requested: true if the feedback asks for more storage space/a wardrobe/closet, else false
 - notes: a short string for anything else relevant
 
 Do not include any text other than the JSON object."""
@@ -146,14 +168,23 @@ Do not include any text other than the JSON object."""
 # This call happens synchronously inside the feedback HTTP request, before
 # the response is even sent (see backend/api/feedback.py) — a slow or
 # retried Gemini call would make the user's browser hang on that request,
-# not just a background job. Bounded to a few seconds with no retries: the
-# rule-based fallback below is fast and good enough, so there's no reason
-# to let this path eat the request's whole latency budget waiting on
-# Gemini's own retry/backoff for a non-critical path. Found live (2026-09-18):
-# fixing this model's deprecated name (see module history) made Gemini
-# actually get called instead of 404-ing instantly, and a full test suite
-# run went from ~2 minutes to ~13 minutes as a direct result.
-_GEMINI_TIMEOUT_MS = 8000
+# not just a background job. Bounded with no retries: the rule-based
+# fallback below is fast and good enough, so there's no reason to let this
+# path eat the request's whole latency budget waiting on Gemini's own
+# retry/backoff for a non-critical path. Found live (2026-09-18): fixing
+# this model's deprecated name (see module history) made Gemini actually
+# get called instead of 404-ing instantly, and a full test suite run went
+# from ~2 minutes to ~13 minutes as a direct result.
+#
+# 12000, not 8000: found live (2026-10-14) that the original 8000 value —
+# which worked when first set — now gets rejected outright by the API
+# ("Manually set deadline 8s is too short. Minimum allowed deadline is
+# 10s."), apparently a server-side minimum added since then. Every Gemini
+# feedback call had been silently failing over to the rule-based parser as
+# a result. A real call at the bare 10000ms minimum measured 10.17s
+# end-to-end — right at the edge, likely to time out intermittently on
+# normal latency variance — so set a bit above the floor, not exactly on it.
+_GEMINI_TIMEOUT_MS = 12000
 
 
 def _gemini_parse(raw_text: str, current_items: list[dict], current_budget: float, api_key: str) -> dict | None:
