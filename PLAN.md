@@ -2141,6 +2141,263 @@ cabinet even when one already exists and is correctly scored `"add"` not `"repla
 verification: a real `/generate` → `/feedback` ("i require storage space") → re-fetch round trip
 confirmed a real cabinet was added where none existed before.
 
+## `storage_requested` generalized to `requested_categories` — 2026-10-15
+
+**Found via real use, same day as the fix above:** "I need storage space" worked, but "I need a bed"
+produced "No specific change was detected" — same class of gap (user asks for a category of
+furniture by name), narrower fix only covered the one category it was built for.
+
+**Built:** replaced the single-purpose `storage_requested: bool` with a general
+`requested_categories: list[str]`, reusing `ai.recommendation.needs.CATEGORY_KEYWORDS` (the same
+map already used to detect existing furniture) instead of maintaining a second, parallel keyword
+list. `_extract_requested_categories` matches a request verb (`need`, `want`, `require`, `more`,
+`add`, `get`) near any category's keyword, within 20 characters. Deliberately excludes `like`/
+`prefer` as request verbs — "I like the lantern light" is a remark about an already-recommended
+item, not a request for another one. `storage`/`closet` added as keywords under `cabinet` so the
+old storage case still works through the general mechanism, not as a special case.
+`pipeline_stages.py`'s `forced_categories` now comes straight from `deltas["requested_categories"]`
+instead of a hardcoded `["cabinet"]`. Frontend (`types.ts`, `FeedbackBox.tsx`) updated to match.
+
+**Tests:** `test_feedback_service.py` — storage synonyms still map to `cabinet` through the general
+path, "I need a bed" → `["bed"]`, "I like the lantern light" → `[]` (the like-exclusion), plus the
+existing precedence/crowding regression guards. Full suite: 180 passed, 3 skipped (1 unrelated
+pre-existing flake in `test_design_comparison.py`, confirmed by rerunning it alone — passes;
+unrelated to this change).
+
+**Live verification** (real `/generate` → `/feedback` → re-fetch, `living_room` room type, which has
+no `bed` in its own category list):
+- Before: categories = `[decor, lighting, rug, sofa, table]` — no bed.
+- Feedback "I need a bed" → `structured_deltas.requested_categories == ["bed"]` (Gemini API returned
+  a transient 503 during this run; correctly fell back to the rule-based parser, which produced the
+  same correct result — a real demonstration of the fallback path, not just a unit test of it).
+- After: categories include `bed` — "Lewis Fabric Queen Size Bed", `action: "add"`.
+- The regeneration job itself then failed at a later, unrelated stage: the layout optimizer could
+  not fit all 6 items (now including a queen bed) into that fixture's cluttered 420×520cm room —
+  a pre-existing physical-feasibility check (`layout_infeasible`), not a bug in this fix. Confirms
+  the recommendation-level fix works; a user asking for a large item in a small, already-full room
+  can still hit this separate, correctly-reported constraint.
+
+## UI visual redesign — 2026-10-21
+
+**Requested:** "make the UI very beautiful." Decision checked with the user before building (design
+direction, scope, dependency budget — all three could have gone several ways):
+- **Style:** Modern SaaS, clean & airy (soft shadows, rounded cards, single violet accent, subtle
+  motion) over a warm editorial look or a bold/colorful one.
+- **Scope:** all 6 pages + shared components, not just the core flow or a design-system-only pass.
+- **Dependencies:** CSS-only, no new npm packages — matches the project's existing minimal-dependency
+  stance. One addition outside npm: a Google Fonts `<link>` in `index.html` (Inter + Lexend).
+
+**Built:** every page already styles purely through CSS class names (no inline styles, no CSS-in-JS),
+so the whole pass is `frontend/src/App.css` (full rewrite: new color/shadow/radius tokens, gradient
+buttons and headings, card hover-lift, focus rings, custom scrollbar) plus the font `<link>` — zero
+`.tsx` files touched, zero risk to existing component logic.
+
+**Verified live, not just visually inspected in code:** installed Playwright in the scratchpad dir,
+started a real browser against the running `npm run dev` frontend, and screenshotted login, dashboard
+(after a real register+login), and the New Design wizard. All three render correctly with the new
+look; disabled-button and empty-state styling confirmed working as designed.
+
+## Drag-and-drop layout editor — 2026-10-21
+
+**Requested** as one of three "major project" feature ideas (drag-and-drop editor, 3D/AR preview,
+before/after blend slider), approved in that build order. This entry covers the first.
+
+**Scoped via research first:** the existing floor plan (`FloorPlanView.tsx`) is an inert
+`dangerouslySetInnerHTML` of a server-rendered SVG string (`ai/visualization/floorplan.py`) — not an
+upgradeable interactive component, a net-new one. The good news found during scoping: the hard-constraint
+checks (`ai/layout_optimization/constraints.py` — `no_overlap`, `within_bounds`, `door_swing_clear`,
+`window_not_blocked`, `all_items_reachable`, bundled as `check_all_hard_constraints`) are already pure
+functions decoupled from the simulated-annealing search loop, and `LayoutObject` rows are normalized
+columns, not a JSON blob — both made this far simpler than it could have been.
+
+**Built:**
+- `backend/api/design.py` — new `PUT /api/sessions/<id>/layouts/<layout_id>` endpoint. Persists the
+  user's edited `x_cm`/`y_cm`/`rotation_deg` unconditionally (even into an invalid arrangement — this is
+  the user's deliberate edit, not the optimiser's output), then recomputes
+  `constraints_satisfied` with the exact same checker the optimiser uses and returns it honestly. Only
+  non-existing (recommended) objects are re-validated, matching how the optimiser itself treats existing
+  furniture as fixed room context. `GET /layout` extended to expose room geometry (`width_cm`,
+  `length_cm`, `openings`) — previously the frontend had no access to door/window positions at all, since
+  only the server-rendered SVG encoded them. Refactored `_render_floorplan_for_session` and category
+  decoration into shared helpers (`_load_room_model`, `_decorate_categories`, `_room_dict`) so the GET,
+  the new PUT, and the SVG renderer all load the room once and agree on the same data.
+- `frontend/src/components/FloorPlanEditor.tsx` — new interactive SVG, deliberately matching
+  `ai/visualization/floorplan.py`'s exact coordinate convention (margin, origin, no y-flip) so dragged
+  items land exactly where the static floor plan draws them. Drag to move (pointer events, released
+  position PUT to the server), click to rotate 90°. A banner shows the real, server-computed
+  pass/fail per constraint — never a client-side guess.
+- Wired into `DesignDetailPage.tsx` behind an "Adjust layout manually" toggle, next to the existing
+  static view.
+
+**Bug caught by live verification, not just the test suite:** the first version's PUT response omitted
+the `room` field (only GET had it) — invisible in units tests (which check specific fields), but in the
+real browser the editor silently fell back to the static, non-interactive view after the very first
+drag, because its `layout.room` became `undefined`. Fixed by extracting `_room_dict()` and calling it
+from both endpoints; added a regression test asserting the PUT response carries `room` too.
+
+**Verified live** with Playwright driving the real running app end-to-end (register → new design → pick
+a sample room → generate → open the editor → drag an item): a normal in-bounds move round-tripped
+correctly; a deliberate drag into the bed produced a red "violates a constraint" banner listing
+`no_overlap`, `door_clear`, and `all_items_reachable` as failed — proving the constraint engine runs for
+real on every manual edit, not just at initial optimization time.
+
+**Tests:** `tests/test_design.py` — a normal move persists and round-trips; a deliberately overlapping
+move persists but is honestly reported as failing `no_overlap`. Full suite: 182 passed, 3 skipped.
+
+## Curated demo rooms — 2026-10-21
+
+**Resolved** the open question above: the user chose the legitimate option — curated real rooms
+through the real pipeline, not pre-scripted/fabricated output — and asked explicitly for it to be
+"separate from actual code."
+
+**Built as pure data, zero pipeline/business-logic changes** (this is what made the request possible
+to honor literally): the sample-room mechanism already existed (decision D022) as exactly this pattern
+— `ai/room_analysis/fixtures.py`'s `FIXTURES` dict is plain data, auto-registered as a recognized
+sample room by `ai/room_analysis/sample_rooms.py` (`SAMPLE_ROOM_FIXTURES = {name: name for name in
+FIXTURES}` — zero code needed there either), matched to a shipped placeholder image in
+`frontend/public/samples/` by content hash. Added 5 new fixtures this way: `bedroom_modern_spacious`,
+`living_room_minimalist_sparse`, `study_room_scandinavian_cozy`, `office_traditional_cluttered`,
+`other_room_flexible_empty` — one per room type not yet well-covered, each sized generously (large
+enough room, modest existing clutter) so the real optimizer stays feasible across a normal range of
+demo budgets/styles, not because any output is faked. Matching placeholder JPGs generated (same
+"PLACEHOLDER SAMPLE — replace with a real photo before demo/submission" disclosure convention as the
+original four) and registered in `frontend/src/pages/NewDesignPage.tsx`'s `SAMPLE_ROOMS` list.
+
+**Verified live:** ran the real `/generate` pipeline (recommendation → layout optimization) against
+all 5 new fixtures at a representative demo budget — every one completed with all five hard
+constraints satisfied (`no_overlap`, `within_bounds`, `door_clear`, `window_not_blocked`,
+`all_items_reachable`), confirming these are known-good starting points, not guesses. Also confirmed
+in the browser that the new "Flexible Empty Room" card renders correctly for room type "Other."
+9 sample rooms total now (was 4). Full suite: 192 passed, 3 skipped.
+
+**What was explicitly NOT done**, per the user's own stated concern: no fixed/pre-baked
+recommendation, layout, or visualization output anywhere — every one of these 9 rooms still runs the
+real CV-stand-in → recommendation → layout → visualization pipeline live, same as a genuine upload.
+The "Sample room" disclosure badge (D022) still appears honestly on every one.
+
+## Real stock photos replace the drawn placeholders — 2026-10-22
+
+**Requested:** the 9 placeholder images (colored rectangle + text label, generated for wiring/testing
+per `sample_rooms.py`'s own docstring) were replaced with real photographs. Checked first: this
+project's own documentation already said to use "real photos of the team's own rooms"; since that
+wasn't available here, asked explicitly whether to wait for the user's own photos or use free stock
+photography instead. User chose stock photos.
+
+**Sourced:** free-license photos from Pexels (the Pexels License permits free use, modification, and
+redistribution with no attribution required), picked to plausibly match each fixture's existing
+`description` field in `ai/room_analysis/fixtures.py` — e.g. a genuinely small, mostly-bare Scandinavian
+bedroom photo for `bedroom_small_scandinavian`, a cluttered Victorian-wallpapered living room with a
+worn leather sofa for `living_room_modern_cluttered`. Several initial picks were rejected on visual
+review as a poor match to their fixture's description (an industrial "study" candidate that was just a
+product shot of a chair, a "traditional office" candidate that was a bright modern storage nook) and
+re-searched before settling on the final 9.
+
+**Explicit caveat preserved from the original placeholders, unchanged by this swap:** the photo is
+still not pixel-registered to the fixture's hardcoded furniture positions (a stock photo of a
+Scandinavian bedroom will not have a wardrobe at exactly `x_cm=270, y_cm=300`) — this imprecision
+already existed with the drawn placeholders and is inherent to using any single 2D photo as a stand-in
+for real measured geometry; only the "does this look like a real room" dimension improved, not
+"does the photo match the fixture's exact numbers."
+
+**Mechanism required zero pipeline code changes**, confirming the earlier assessment: replacing the
+9 `.jpg` files in `frontend/public/samples/` was the entire change — `sample_rooms.py`'s content-hash
+recognition automatically re-hashes whatever file is actually there.
+
+**Verified:** `get_hash_to_fixture_map()` correctly resolves all 9 real photos to their fixtures; full
+suite still 192 passed, 3 skipped; confirmed live in the browser that the real photos render correctly
+in the sample-room picker (checked the "Living room" room type's two cards).
+
+## Layout editor drag bug fixed, feedback parser broadened — 2026-10-22
+
+**Reported:** "adjust layout manually doesn't work." Root-caused via the real request/response data
+(not guessed): every drag fired TWO PUT requests, not one — the drag's own position update, and a
+spurious native `click` event, which browsers fire after any mousedown+mouseup on the same element
+even when a real drag happened in between. The click handler called `rotate()`, whose request raced
+the drag's request: it loaded the row's pre-drag position, changed only `rotation_deg` in memory, and
+on commit SQLAlchemy wrote back the *entire* row — silently reverting the drag's x/y to their original
+values. The editor looked completely broken; it was actually two correct, independent writes stepping
+on each other.
+
+**Fixed** in `frontend/src/components/FloorPlanEditor.tsx`: a `didDrag` ref, set false on
+`pointerdown` and true on the first `pointermove` of that press; `onClick` now only fires `rotate()`
+when `!didDrag.current`. No backend change needed — removing the spurious second request removes the
+race entirely. Verified live: a single PUT now fires per drag, with the correct final position
+persisted and returned.
+
+**Also requested:** "any message in the feedback box should actually make that change and generate a
+new image." Investigated and surfaced two distinct things bundled in that ask:
+1. **No image-generation provider is currently configured at all** (confirmed via the UI's own
+   existing disclosure banner) — this is true for the *first* generation too, not something feedback
+   broke. No amount of feedback-parsing improvement produces a picture without a configured provider.
+   Asked the user to clarify; they confirmed they want a real photorealistic image, which requires
+   adding a real API key (see "Still pending" below — this needs the user's action, not code).
+2. **Breadth of recognized phrasing** for the feedback parser's existing fields. User chose to broaden
+   existing fields only (not add new capabilities like layout moves via feedback).
+
+**Built:** `backend/services/feedback_service.py` — broadened the rule-based patterns for budget
+("too pricey", "can't afford", "splurge"), crowding ("feels cramped", "feels empty", "declutter"),
+style ("make it industrial" — previously only "make it *more* industrial" matched), requested
+categories (new verbs: "could use", "missing", "lacking", "include", "there's no" — deliberately still
+excluding "like"/"prefer" per the existing regression guard), and keep/remove (new verbs: "retain",
+"take out", "swap out"). Also nudged the Gemini extraction prompt to interpret paraphrases generously
+within the same schema, with examples, while explicitly telling it not to invent unsupported changes.
+
+**Tests:** 5 new cases in `test_feedback_service.py` covering each broadened category. Full suite:
+197 passed, 3 skipped (up from 192 — the new tests).
+
+**Still pending, needs the user's action, not mine:** getting a real photorealistic visualization
+working requires a real API key in `.env`, which I cannot create or obtain myself. Recommended:
+`HUGGINGFACE_API_TOKEN` — free, and the only non-paid provider in the fallback chain that is genuinely
+structure-preserving (Gemini's free tier currently grants 0 image-generation quota, per
+`ai/visualization/providers/gemini.py`'s own docstring, even though a Gemini key is already used
+separately for feedback *text* parsing). Get a free token at
+https://huggingface.co/settings/tokens, add `HUGGINGFACE_API_TOKEN=<token>` to `.env`, restart the
+backend container. Once that's added, both initial generation AND feedback-triggered regeneration
+will automatically start producing real images — no further code change needed, since
+`pipeline_stages.py` already calls the same render step on every regeneration.
+
+## OpenAI added as feedback-parsing fallback; a real-paid-call test leak caught and fixed — 2026-10-22
+
+**Context:** user asked why the feedback box needed manual regex patching instead of "acting like a
+chatbot." Investigated and found the real answer: `parse_feedback` already tries Gemini first on every
+message — genuine LLM interpretation, not hand-written rules — but Gemini's free tier caps
+feedback-parsing at 20 requests/day, and it had been exhausted all day (confirmed via backend logs:
+`429 RESOURCE_EXHAUSTED`). Every message that day had silently fallen through to the rule-based
+fallback, which is what actually needed the manual patching. The regex path was only ever meant as a
+last resort, not the de facto primary path.
+
+**Decision, checked with the user first:** offered waiting for the free quota to reset, getting a
+second free key, or enabling paid Gemini billing. User said they already had an OpenAI key. Added
+OpenAI as a second LLM attempt — Gemini (free) first, OpenAI (paid) only when Gemini fails/is
+exhausted, rule-based last resort — same minimal-paid-usage discipline already established for the
+OpenAI image-editing provider (`gpt-4o-mini`, `temperature=0`, `max_tokens=300`, no retries, 10s
+timeout, no SDK dependency added — plain `requests`, matching the existing provider style).
+
+**Caught a real incident before it went further:** the full test suite run immediately after this
+change failed one existing test (`test_can_fetch_a_specific_past_iteration_not_just_latest`) because
+its exact expected value (`-15%` budget delta from "reduce cost please") suddenly didn't match — a
+**real, billed OpenAI API call had fired during a routine pytest run.** Root cause: `backend/api/feedback.py`
+reads `GEMINI_API_KEY`/`OPENAI_API_KEY` straight from the real environment on every request, with
+nothing in `conftest.py` protecting it — unlike the visualization render providers, which are only ever
+constructed through `build_default_providers` (already patched to `[]` for every test, from an earlier,
+very similar incident this project already fixed once). Every feedback-posting integration test had
+therefore been making a **real Gemini call** all along; it went unnoticed only because Gemini's
+exhausted quota made it fail over to the rule-based parser anyway, producing the same output a stubbed
+call would have. The instant a second, *paid* fallback existed, the same unprotected path started
+spending real money during ordinary test runs.
+
+**Fixed** the same proven way the original render-provider leak was fixed: patch the *consuming*
+function at its import site (`backend.api.feedback.parse_feedback`, monkeypatched to call the real
+`_rule_based_parse` directly), not the environment variables — stripping
+`GEMINI_API_KEY`/`OPENAI_API_KEY` globally would have broken the legitimate opt-in live tests in
+`test_openai_provider.py`/`test_visualization.py`, which read those same env vars directly for their
+own intentional real calls. This fixture preserves every existing test's exact deterministic
+rule-based expectations while guaranteeing zero real LLM calls from the test suite.
+
+**Tests:** 3 new tests in `test_feedback_service.py` for the fallback ordering (Gemini succeeds → OpenAI
+never called; Gemini fails → OpenAI called; both fail → rules), all via monkeypatching — no real network
+call in any test, paid or free. Full suite: 201 passed, 3 skipped, confirmed stable on a second run.
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

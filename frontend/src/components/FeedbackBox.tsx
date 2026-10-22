@@ -33,8 +33,8 @@ function describeDeltas(deltas: StructuredDeltas, items: RecommendationItem[], c
   if (deltas.wall_color) {
     parts.push(`Painting the walls ${deltas.wall_color}`);
   }
-  if (deltas.storage_requested) {
-    parts.push("Adding extra storage");
+  if (deltas.requested_categories.length > 0) {
+    parts.push(`Adding: ${deltas.requested_categories.join(", ")}`);
   }
   if (deltas.keep_item_ids.length > 0) {
     const names = deltas.keep_item_ids.map((id) => nameById.get(id) ?? `item #${id}`);

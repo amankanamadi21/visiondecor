@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, API_BASE } from "../api/client";
 import { RecommendationCard } from "../components/RecommendationCard";
 import { FloorPlanView } from "../components/FloorPlanView";
+import { FloorPlanEditor } from "../components/FloorPlanEditor";
 import { FeedbackBox } from "../components/FeedbackBox";
 import { DetectedObjectsPanel } from "../components/DetectedObjectsPanel";
 import { JobProgress } from "../components/JobProgress";
@@ -26,6 +27,7 @@ export function DesignDetailPage() {
   const [styleResult, setStyleResult] = useState<StyleResult | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [regeneratingJobId, setRegeneratingJobId] = useState<number | null>(null);
+  const [editingLayout, setEditingLayout] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -205,7 +207,20 @@ export function DesignDetailPage() {
             ))}
           </div>
 
-          {layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} />}
+          {editingLayout && layout.room ? (
+            <FloorPlanEditor sessionId={sessionId} layout={layout} onUpdated={setLayout} />
+          ) : (
+            layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} />
+          )}
+          {layout.room && (
+            <button
+              type="button"
+              className="floorplan-editor__toggle"
+              onClick={() => setEditingLayout((v) => !v)}
+            >
+              {editingLayout ? "Done editing" : "Adjust layout manually"}
+            </button>
+          )}
 
           {(originalPhotoSrc || layout.visualization) && (
             <div className="before-after">

@@ -1,5 +1,6 @@
 """
-Feedback text parsing (decision D024): Gemini-primary, rule-based fallback.
+Feedback text parsing (decision D024): Gemini-primary, OpenAI-secondary
+(paid, only when Gemini's free tier is unavailable), rule-based last resort.
 
 Both paths produce the SAME structured schema:
     {
@@ -14,11 +15,17 @@ Both paths produce the SAME structured schema:
                                          # layout scoring at all — added 2026-09-18 after a user's
                                          # "change the wall paint to red" feedback correctly, but
                                          # unhelpfully, produced "no specific change was detected."
-      "storage_requested": bool,        # "I need storage space" — forces an additional cabinet
-                                         # into the recommendation even if one already exists (see
-                                         # generate_recommendation's forced_categories) — added
-                                         # 2026-10-14 after the same class of gap as wall_color:
-                                         # a real request the system had no way to act on at all.
+      "requested_categories": [str, ...],  # e.g. ["bed"] — categories explicitly asked for
+                                         # ("I need a bed", "I need storage space"), forced into
+                                         # the recommendation even if the category already exists
+                                         # (see generate_recommendation's forced_categories) — a
+                                         # direct ask is a real, standalone request, not a gap to
+                                         # silently treat as already satisfied. Added 2026-10-14,
+                                         # first as a narrow storage_requested bool (after "I need
+                                         # storage space" went unrecognized), generalized the same
+                                         # day after "I need a bed" hit the identical gap — reuses
+                                         # ai.recommendation.needs.CATEGORY_KEYWORDS so every
+                                         # catalog category can be requested this way, not just one.
       "notes": str,                     # anything the parser recognized but didn't structure
     }
 
@@ -33,14 +40,34 @@ import json
 import logging
 import re
 
+from ai.recommendation.needs import CATEGORY_KEYWORDS
+
 logger = logging.getLogger("visiondecor.feedback")
 
 FR3_STYLES = ["Modern", "Minimalist", "Contemporary", "Traditional", "Industrial", "Scandinavian"]
 
-_CHEAPER_PATTERNS = [r"\bcheaper\b", r"\breduce (the )?cost\b", r"\blower (the )?budget\b", r"\bless expensive\b", r"\bspend less\b"]
-_PRICIER_PATTERNS = [r"\bmore expensive\b", r"\bincrease (the )?budget\b", r"\bbigger budget\b", r"\bspend more\b"]
-_LESS_CROWDED_PATTERNS = [r"\bless crowded\b", r"\bmore open\b", r"\bmore space\b", r"\btoo (much|many)\b", r"\bless cluttered\b"]
-_MORE_FULL_PATTERNS = [r"\bmore furniture\b", r"\bmore items\b", r"\badd more\b"]
+_CHEAPER_PATTERNS = [
+    r"\bcheaper\b", r"\breduce (the )?cost\b", r"\blower (the )?budget\b", r"\bless expensive\b",
+    r"\bspend less\b", r"\btoo (expensive|pricey|costly)\b", r"\bcan'?t afford\b", r"\bcut (the|my) budget\b",
+    r"\btrim (the|my) budget\b", r"\bbring down the (price|cost)\b", r"\bsave (some )?money\b",
+    r"\bmore budget.?friendly\b", r"\bcost less\b",
+]
+_PRICIER_PATTERNS = [
+    r"\bmore expensive\b", r"\bincrease (the )?budget\b", r"\bbigger budget\b", r"\bspend more\b",
+    r"\bsplurge\b", r"\bgo all out\b", r"\bhigher(-| )end\b", r"\bnicer (stuff|furniture|pieces)\b",
+    r"\bI (can|could) afford more\b",
+]
+_LESS_CROWDED_PATTERNS = [
+    r"\bless crowded\b", r"\bmore open\b", r"\bmore space\b", r"\btoo (much|many)\b", r"\bless cluttered\b",
+    r"\bfeels?\b.{0,15}\b(cramped|packed|tight|cluttered)\b", r"\btoo (cramped|packed|tight|cluttered)\b",
+    r"\bsimplify\b", r"\bminimi[sz]e clutter\b", r"\bremove some (furniture|items|clutter)\b",
+    r"\bdeclutter\b",
+]
+_MORE_FULL_PATTERNS = [
+    r"\bmore furniture\b", r"\bmore items\b", r"\badd more\b", r"\bneeds? more stuff\b",
+    r"\bfeels?\b.{0,15}\b(empty|bare|sparse)\b", r"\btoo (empty|bare|sparse)\b", r"\bfill (the|this) room\b",
+    r"\badd some furniture\b",
+]
 
 # Deliberately a small, fixed word list (not free-text color matching like
 # ai/recommendation/color.py) — an image-editing prompt needs one concrete
@@ -51,10 +78,16 @@ _WALL_COLOR_WORDS = [
     "turquoise", "gold", "silver", "charcoal", "lavender", "mint",
 ]
 
-# Deliberately narrow — maps to exactly one catalog category (cabinet) so
-# "storage_requested" always means the same concrete thing downstream, not
-# a fuzzy guess at which of several storage-ish categories was meant.
-_STORAGE_WORDS = ["storage", "wardrobe", "closet"]
+# A category is "requested" when one of its keywords (the same
+# ai.recommendation.needs.CATEGORY_KEYWORDS used to detect existing
+# furniture) appears near one of these request verbs — deliberately a
+# small, fixed verb list, not "like"/"prefer" style words, which would
+# false-positive on "I like the chair" (a remark about an already-
+# recommended item, not a request for a second one).
+_CATEGORY_REQUEST_VERBS = [
+    "need", "want", "require", "more", "add", "get", "could use", "missing", "lacking",
+    "include", "put", "there'?s no",
+]
 
 
 def _extract_wall_color(text: str) -> str | None:
@@ -66,8 +99,15 @@ def _extract_wall_color(text: str) -> str | None:
     return None
 
 
-def _extract_storage_requested(text: str) -> bool:
-    return any(re.search(rf"\b{word}\b", text) for word in _STORAGE_WORDS)
+def _extract_requested_categories(text: str) -> list[str]:
+    found = []
+    for category, keywords in CATEGORY_KEYWORDS.items():
+        for kw in keywords:
+            pattern = rf"\b({'|'.join(_CATEGORY_REQUEST_VERBS)})\b.{{0,20}}\b{re.escape(kw)}\b"
+            if re.search(pattern, text):
+                found.append(category)
+                break
+    return found
 
 BUDGET_DELTA_FRACTION = 0.15  # a fixed, documented heuristic — not user-tunable, not a model weight
 
@@ -76,7 +116,7 @@ def _empty_deltas() -> dict:
     return {
         "keep_item_ids": [], "remove_item_ids": [], "style_shift": None,
         "budget_delta": None, "crowding_shift": None, "wall_color": None,
-        "storage_requested": False, "notes": "",
+        "requested_categories": [], "notes": "",
     }
 
 
@@ -106,12 +146,14 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
         if not matched_words:
             continue
 
+        _KEEP_VERBS = r"(keep|retain|hold ?onto|stick with)"
+        _REMOVE_VERBS = r"(remove|don'?t like|not (a fan of|keen on)|get rid of|discard|take out|swap out)"
         keep_context = any(
-            re.search(rf"\bkeep\b.{{0,25}}\b{re.escape(w)}\b|\b{re.escape(w)}\b.{{0,25}}\bkeep\b", text)
+            re.search(rf"\b{_KEEP_VERBS}\b.{{0,25}}\b{re.escape(w)}\b|\b{re.escape(w)}\b.{{0,25}}\b{_KEEP_VERBS}\b", text)
             for w in matched_words
         )
         remove_context = any(
-            re.search(rf"\b(remove|don'?t like|not (a fan of|keen on)|get rid of)\b.{{0,25}}\b{re.escape(w)}\b", text)
+            re.search(rf"\b{_REMOVE_VERBS}\b.{{0,25}}\b{re.escape(w)}\b", text)
             for w in matched_words
         )
         if keep_context:
@@ -122,8 +164,9 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
     if re.search(r"\bkeep (the )?existing furniture\b", text):
         deltas["notes"] += "User asked to keep all existing furniture. "
 
+    _STYLE_SHIFT_VERBS = r"(more|like|prefer|make (it|this)|go(ing)? for|switch(ing)? to|change (it |this )?to|want|turn (it|this) into)"
     for style in FR3_STYLES:
-        if style.lower() in text and re.search(rf"\b(more|like|prefer)\b.{{0,15}}{style.lower()}", text):
+        if style.lower() in text and re.search(rf"\b{_STYLE_SHIFT_VERBS}\b.{{0,20}}{style.lower()}", text):
             deltas["style_shift"] = style
             break
 
@@ -132,15 +175,15 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
     elif any(re.search(p, text) for p in _PRICIER_PATTERNS):
         deltas["budget_delta"] = round(current_budget * BUDGET_DELTA_FRACTION, 2)
 
-    deltas["storage_requested"] = _extract_storage_requested(text)
+    deltas["requested_categories"] = _extract_requested_categories(text)
 
     if any(re.search(p, text) for p in _LESS_CROWDED_PATTERNS):
         deltas["crowding_shift"] = "less"
-    elif not deltas["storage_requested"] and any(re.search(p, text) for p in _MORE_FULL_PATTERNS):
-        # Skipped when storage_requested is already true: "add more storage
-        # space" matches \badd more\b too, but that phrase is specifically
-        # about storage, not a second, unrelated signal to also pull in an
-        # extra, unrelated category on top of the forced cabinet.
+    elif not deltas["requested_categories"] and any(re.search(p, text) for p in _MORE_FULL_PATTERNS):
+        # Skipped when a specific category was already requested: "add more
+        # storage space"/"I need more X" matches \badd more\b too, but that
+        # phrase is specifically about X, not a second, unrelated signal to
+        # also pull in an extra, unrelated category on top of the forced one.
         deltas["crowding_shift"] = "more"
 
     deltas["wall_color"] = _extract_wall_color(text)
@@ -159,8 +202,13 @@ Respond with ONLY a JSON object with these exact keys:
 - budget_delta: a number (positive or negative) or null
 - crowding_shift: "less", "more", or null
 - wall_color: a single color word (e.g. "red") if the feedback asks to change the wall color/paint, or null
-- storage_requested: true if the feedback asks for more storage space/a wardrobe/closet, else false
+- requested_categories: array of strings, each one of [sofa, bed, table, chair, cabinet, shelf, lighting, rug, curtain, decor] — every category the feedback explicitly asks to add (e.g. "I need a bed" -> ["bed"]), or an empty array
 - notes: a short string for anything else relevant
+
+Interpret paraphrases and indirect phrasing generously (e.g. "this is too pricey" -> budget_delta
+negative, "feels empty in here" -> crowding_shift "more", "switch to industrial" -> style_shift
+"Industrial", "there's nowhere to sit" -> requested_categories includes "chair"), as long as the
+intent clearly maps to one of the fields above. Do not invent a change the feedback doesn't support.
 
 Do not include any text other than the JSON object."""
 
@@ -217,11 +265,62 @@ def _gemini_parse(raw_text: str, current_items: list[dict], current_budget: floa
         return None
 
 
+# OpenAI is PAID — only ever attempted after Gemini (free) has already
+# failed/is unavailable, never as the primary path. Same cost-discipline
+# rule already applied to the OpenAI image provider (D003, "usage of key is
+# as minimal as possible, and is not overused"): cheap model, no retries, a
+# short timeout, low max_tokens, temperature=0. Added 2026-10-22 because
+# Gemini's free-tier feedback-parsing quota is only 20 requests/day and was
+# already exhausted — the rule-based fallback is meant for "no LLM available
+# at all", not for "the free one ran out and there's a paid one sitting
+# unused."
+_OPENAI_MODEL = "gpt-4o-mini"
+_OPENAI_TIMEOUT_S = 10
+
+
+def _openai_parse(raw_text: str, current_items: list[dict], current_budget: float, api_key: str) -> dict | None:
+    import requests
+
+    items_desc = ", ".join(f"{i['catalog_item']['id']}={i['catalog_item']['name']}" for i in current_items)
+    prompt = _GEMINI_EXTRACTION_PROMPT_TEMPLATE.format(items_desc=items_desc, raw_text=raw_text, styles=FR3_STYLES)
+
+    try:
+        response = requests.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": _OPENAI_MODEL,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+                "max_tokens": 300,
+                "response_format": {"type": "json_object"},
+            },
+            timeout=_OPENAI_TIMEOUT_S,
+        )
+        response.raise_for_status()
+        text = response.json()["choices"][0]["message"]["content"]
+        parsed = json.loads(text)
+        deltas = _empty_deltas()
+        deltas.update({k: v for k, v in parsed.items() if k in deltas})
+        return deltas
+    except Exception as exc:  # noqa: BLE001 — any failure here means "fall back to rules"
+        logger.info("OpenAI feedback parse failed, falling back to rules: %s", exc)
+        return None
+
+
 def parse_feedback(
-    raw_text: str, current_items: list[dict], current_budget: float, gemini_api_key: str | None = None
+    raw_text: str,
+    current_items: list[dict],
+    current_budget: float,
+    gemini_api_key: str | None = None,
+    openai_api_key: str | None = None,
 ) -> dict:
     if gemini_api_key:
         result = _gemini_parse(raw_text, current_items, current_budget, gemini_api_key)
+        if result is not None:
+            return result
+    if openai_api_key:
+        result = _openai_parse(raw_text, current_items, current_budget, openai_api_key)
         if result is not None:
             return result
     return _rule_based_parse(raw_text, current_items, current_budget)

@@ -46,7 +46,7 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "bed": ["bed"],
     "table": ["table", "desk"],
     "chair": ["chair", "stool"],
-    "cabinet": ["cabinet", "wardrobe", "sideboard", "console", "tv stand"],
+    "cabinet": ["cabinet", "wardrobe", "sideboard", "console", "tv stand", "storage", "closet"],
     "shelf": ["shelf", "bookshelf", "bookcase"],
     "lighting": ["lamp", "light", "pendant"],
     "rug": ["rug", "carpet"],

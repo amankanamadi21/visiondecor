@@ -66,7 +66,10 @@ def submit_feedback(session_id: int):
     current_budget = float(design_session.budget) if design_session.budget else 0.0
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip() or None
-    deltas = parse_feedback(raw_text, current_items, current_budget, gemini_api_key=gemini_key)
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip() or None
+    deltas = parse_feedback(
+        raw_text, current_items, current_budget, gemini_api_key=gemini_key, openai_api_key=openai_key
+    )
 
     # Apply session-level shifts immediately (D024) — keep/remove/crowding
     # deltas are applied later, inside the next generate job, since they

@@ -154,6 +154,7 @@ export interface StyleResult {
 }
 
 export interface LayoutObject {
+  id: number;
   label: string;
   x_cm: number;
   y_cm: number;
@@ -162,6 +163,20 @@ export interface LayoutObject {
   rotation_deg: number;
   is_existing: boolean;
   catalog_item_id: number | null;
+  category: string | null;
+}
+
+export interface RoomOpening {
+  kind: "door" | "window";
+  wall: "north" | "south" | "east" | "west";
+  position_cm: number;
+  width_cm: number;
+}
+
+export interface RoomGeometry {
+  width_cm: number;
+  length_cm: number;
+  openings: RoomOpening[];
 }
 
 export interface VisualizationInfo {
@@ -187,6 +202,7 @@ export interface Layout {
   iterations: number;
   objects: LayoutObject[];
   is_sample_room: boolean;
+  room: RoomGeometry | null;
   floorplan_svg: string | null;
   visualization: VisualizationInfo | null;
 }
@@ -207,7 +223,7 @@ export interface StructuredDeltas {
   budget_delta: number | null;
   crowding_shift: "less" | "more" | null;
   wall_color: string | null;
-  storage_requested: boolean;
+  requested_categories: string[];
   notes: string;
 }
 

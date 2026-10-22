@@ -45,6 +45,36 @@ const SAMPLE_ROOMS: { file: string; label: string; description: string; matchesR
     description: "A nearly empty home office — needs almost everything.",
     matchesRoomType: "office",
   },
+  {
+    file: "bedroom_modern_spacious",
+    label: "Spacious Modern Bedroom",
+    description: "A spacious bedroom with an existing bed frame to style around.",
+    matchesRoomType: "bedroom",
+  },
+  {
+    file: "living_room_minimalist_sparse",
+    label: "Sparse Minimalist Living Room",
+    description: "A large, nearly bare living room with just a rug.",
+    matchesRoomType: "living_room",
+  },
+  {
+    file: "study_room_scandinavian_cozy",
+    label: "Cozy Scandinavian Study",
+    description: "A cozy study with a reading chair already in place.",
+    matchesRoomType: "study_room",
+  },
+  {
+    file: "office_traditional_cluttered",
+    label: "Traditional Home Office",
+    description: "An old oak desk and dark-wood bookshelf.",
+    matchesRoomType: "office",
+  },
+  {
+    file: "other_room_flexible_empty",
+    label: "Flexible Empty Room",
+    description: "A fully empty multipurpose room — the most open-ended case.",
+    matchesRoomType: "other",
+  },
 ];
 
 /** FR-1/FR-2/FR-4 wizard: room type -> image (sample or real upload) ->

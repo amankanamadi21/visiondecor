@@ -337,6 +337,7 @@ def _layout_dict(layout: Layout) -> dict:
 
 def _layout_object_dict(obj: LayoutObject) -> dict:
     return {
+        "id": obj.id,
         "label": obj.label,
         "x_cm": obj.x_cm,
         "y_cm": obj.y_cm,
@@ -345,7 +346,53 @@ def _layout_object_dict(obj: LayoutObject) -> dict:
         "rotation_deg": obj.rotation_deg,
         "is_existing": obj.is_existing,
         "catalog_item_id": obj.catalog_item_id,
+        # Transient, decorated by _decorate_categories just before this is
+        # called — not a LayoutObject DB column (see that function).
+        "category": getattr(obj, "category", None),
     }
+
+
+def _opening_dict(opening) -> dict:
+    return {"kind": opening.kind, "wall": opening.wall, "position_cm": opening.position_cm, "width_cm": opening.width_cm}
+
+
+def _room_dict(room) -> dict | None:
+    if room is None:
+        return None
+    return {"width_cm": room.width_cm, "length_cm": room.length_cm, "openings": [_opening_dict(o) for o in room.openings]}
+
+
+def _decorate_categories(db, layout: Layout) -> None:
+    """LayoutObject (a saved DB row) has no `category` column of its own —
+    decorated here, transiently (never committed), purely so the floor plan
+    (static and the drag-and-drop editor alike) can color furniture by
+    category the same way a freshly-optimized layout's FurnitureItem objects
+    already do natively."""
+    catalog_ids = {obj.catalog_item_id for obj in layout.objects if obj.catalog_item_id is not None}
+    if not catalog_ids:
+        return
+    categories = dict(
+        db.query(FurnitureCatalogItem.id, FurnitureCatalogItem.category)
+        .filter(FurnitureCatalogItem.id.in_(catalog_ids))
+        .all()
+    )
+    for obj in layout.objects:
+        obj.category = categories.get(obj.catalog_item_id)
+
+
+def _load_room_model(db, session_id: int):
+    """Shared by the floor-plan renderer, the layout GET's room geometry
+    (needed by the frontend's drag-and-drop editor to draw walls/door/window
+    at the same scale the server uses), and manual-edit constraint
+    re-validation — one room load per request instead of three."""
+    from ai.room_analysis.db_adapter import load_room_model_from_db
+    from backend.models.session import DesignSession
+
+    design_session = db.get(DesignSession, session_id)
+    analysis = _get_latest_analysis(db, session_id)
+    if analysis is None:
+        return None
+    return load_room_model_from_db(db, analysis, design_session.room_type or "other").room
 
 
 def _get_recommendation(db, session_id: int, iteration: int | None) -> Recommendation | None:
@@ -427,9 +474,12 @@ def get_latest_layout(session_id: int):
         )
     if layout is None:
         raise not_found("No layout has been generated for this design yet.")
+    room = _load_room_model(db, session_id)
+    _decorate_categories(db, layout)
     payload = _layout_dict(layout)
     payload["is_sample_room"] = _session_used_sample_room(db, session_id)
-    payload["floorplan_svg"] = _render_floorplan_for_session(db, session_id, layout)
+    payload["room"] = _room_dict(room)
+    payload["floorplan_svg"] = _render_floorplan_for_session(db, layout, room)
 
     visualization = (
         db.query(Visualization)
@@ -451,6 +501,83 @@ def get_latest_layout(session_id: int):
         if visualization is not None
         else None
     )
+    return jsonify({"layout": payload})
+
+
+@bp.put("/<int:session_id>/layouts/<int:layout_id>")
+@login_required
+def update_layout_objects(session_id: int, layout_id: int):
+    """Manual drag-and-drop layout editing. Persists the user's edited
+    positions/rotations unconditionally — even one that violates a hard
+    constraint — and reports back the real, recomputed constraint results
+    (the same `check_all_hard_constraints` the optimiser itself uses), so a
+    bad move is clearly flagged rather than silently rejected or guessed at.
+    Only new/recommended objects are re-validated against the hard
+    constraints, matching the optimiser: existing/kept furniture lives in
+    the room model itself (room.existing_furniture), not in movable_items."""
+    from ai.layout_optimization.constraints import check_all_hard_constraints
+    from ai.room_analysis.room_model import VALID_ROTATIONS, FurnitureItem
+
+    db = get_session()
+    get_owned_session(db, session_id, g.user.id)
+
+    layout = db.get(Layout, layout_id)
+    if layout is None or layout.recommendation.session_id != session_id:
+        raise not_found("Layout not found.")
+
+    body = request.get_json(silent=True) or {}
+    updates = body.get("objects")
+    if not updates:
+        raise validation_error("At least one object update is required.", {"field": "objects"})
+
+    objects_by_id = {o.id: o for o in layout.objects}
+    for update in updates:
+        obj = objects_by_id.get(update.get("id"))
+        if obj is None:
+            raise validation_error(f"Object {update.get('id')} does not belong to this layout.", {"field": "objects"})
+        if "x_cm" in update:
+            obj.x_cm = float(update["x_cm"])
+        if "y_cm" in update:
+            obj.y_cm = float(update["y_cm"])
+        if "rotation_deg" in update:
+            rotation = int(update["rotation_deg"])
+            if rotation not in VALID_ROTATIONS:
+                raise validation_error("rotation_deg must be one of 0, 90, 180, 270.", {"field": "rotation_deg"})
+            obj.rotation_deg = rotation
+
+    room = _load_room_model(db, session_id)
+    if room is not None:
+        movable = [o for o in layout.objects if not o.is_existing]
+        catalog_ids = {o.catalog_item_id for o in movable if o.catalog_item_id is not None}
+        heights = (
+            dict(
+                db.query(FurnitureCatalogItem.id, FurnitureCatalogItem.height_cm)
+                .filter(FurnitureCatalogItem.id.in_(catalog_ids))
+                .all()
+            )
+            if catalog_ids
+            else {}
+        )
+        movable_items = [
+            FurnitureItem(
+                label=o.label,
+                width_cm=o.width_cm,
+                depth_cm=o.depth_cm,
+                height_cm=heights.get(o.catalog_item_id, 0.0),
+                x_cm=o.x_cm,
+                y_cm=o.y_cm,
+                rotation_deg=int(o.rotation_deg),
+                catalog_item_id=o.catalog_item_id,
+            )
+            for o in movable
+        ]
+        layout.constraints_satisfied = check_all_hard_constraints(room, movable_items)
+    db.commit()
+
+    _decorate_categories(db, layout)
+    payload = _layout_dict(layout)
+    payload["room"] = _room_dict(room)
+    payload["floorplan_svg"] = _render_floorplan_for_session(db, layout, room)
     return jsonify({"layout": payload})
 
 
@@ -481,33 +608,13 @@ def get_visualization_image(session_id: int, visualization_id: int):
     return send_file(os.path.abspath(visualization.image_path), mimetype="image/jpeg")
 
 
-def _render_floorplan_for_session(db, session_id: int, layout: Layout) -> str | None:
+def _render_floorplan_for_session(db, layout: Layout, room) -> str | None:
     """Regenerated on every request rather than stored: it's fully
     deterministic from data already in the DB (unlike the generative image,
     which is expensive/non-deterministic and DOES get persisted — see
     backend.models.visualization.Visualization)."""
-    from ai.room_analysis.db_adapter import load_room_model_from_db
     from ai.visualization.floorplan import render_floorplan_svg
-    from backend.models.session import DesignSession
 
-    design_session = db.get(DesignSession, session_id)
-    analysis = _get_latest_analysis(db, session_id)
-    if analysis is None:
+    if room is None:
         return None
-    loaded = load_room_model_from_db(db, analysis, design_session.room_type or "other")
-
-    # LayoutObject (a saved DB row) has no `category` column of its own —
-    # decorated here, transiently (never committed), purely so the floor
-    # plan can color furniture by category the same way a freshly-optimized
-    # layout's FurnitureItem objects already do natively.
-    catalog_ids = {obj.catalog_item_id for obj in layout.objects if obj.catalog_item_id is not None}
-    if catalog_ids:
-        categories = dict(
-            db.query(FurnitureCatalogItem.id, FurnitureCatalogItem.category)
-            .filter(FurnitureCatalogItem.id.in_(catalog_ids))
-            .all()
-        )
-        for obj in layout.objects:
-            obj.category = categories.get(obj.catalog_item_id)
-
-    return render_floorplan_svg(loaded.room, layout.objects, title="Optimized Layout")
+    return render_floorplan_svg(room, layout.objects, title="Optimized Layout")

@@ -137,6 +137,40 @@ def _no_real_render_providers(monkeypatch):
     monkeypatch.setattr(render_service, "build_default_providers", lambda *args, **kwargs: [])
 
 
+# Same class of leak as _no_real_render_providers above, found live
+# 2026-10-22: backend/api/feedback.py reads GEMINI_API_KEY/OPENAI_API_KEY
+# straight from the real environment on every request, completely
+# unprotected by anything in this file — unlike the visualization providers,
+# which are only ever constructed via build_default_providers (patched
+# above). Every integration test that POSTs to /feedback (e.g.
+# test_design_comparison.py's "reduce cost please") was therefore making a
+# REAL Gemini call this whole session; it went unnoticed only because
+# Gemini's free tier was failing over to the rule-based parser anyway. The
+# instant a second, PAID provider (OpenAI) was wired in as the secondary
+# fallback, this same leak started making real, billed OpenAI calls during
+# routine test runs — caught via a test assertion that depends on the
+# rule-based parser's exact deterministic output suddenly not matching.
+#
+# Fixed the same proven way as the render-provider leak: patch the
+# consuming function at its import site, not the environment. Stripping
+# GEMINI_API_KEY/OPENAI_API_KEY via os.environ would break the legitimate
+# opt-in live tests in test_openai_provider.py/test_visualization.py, which
+# read those SAME env vars directly for their own real, intentional calls —
+# an autouse env-strip can't tell "the feedback route" apart from "a
+# deliberate live provider test". Routing through the real rule-based parser
+# (not a stub) preserves every existing test's expectation of its exact
+# deterministic behavior.
+@pytest.fixture(autouse=True)
+def _no_real_feedback_llm_calls(monkeypatch):
+    import backend.api.feedback as feedback_api
+    from backend.services.feedback_service import _rule_based_parse
+
+    def _rule_based_only(raw_text, current_items, current_budget, gemini_api_key=None, openai_api_key=None):
+        return _rule_based_parse(raw_text, current_items, current_budget)
+
+    monkeypatch.setattr(feedback_api, "parse_feedback", _rule_based_only)
+
+
 @pytest.fixture()
 def client(app):
     return app.test_client()

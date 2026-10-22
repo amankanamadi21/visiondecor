@@ -225,9 +225,12 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             # fine but had NO effect on generation at all; found live via a
             # user's real feedback round-trip.
             add_categories = 1 if deltas.get("crowding_shift") == "more" else 0
-            # "I need storage space" forces an additional cabinet even if one
-            # already exists — see generate_recommendation's forced_categories.
-            forced_categories = ["cabinet"] if deltas.get("storage_requested") else []
+            # "I need a bed"/"I need storage space" forces the requested
+            # category in even if it already exists — see
+            # generate_recommendation's forced_categories. Generalized
+            # 2026-10-14 from a storage-only special case after "I need a
+            # bed" hit the identical gap for a different category.
+            forced_categories = deltas.get("requested_categories") or []
             # Only ever reaches the visualization prompt (below) — there is
             # no "wall" catalog item, so this has no effect on recommendation
             # or layout scoring at all.

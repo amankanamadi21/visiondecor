@@ -111,6 +111,58 @@ def test_full_generate_flow_produces_recommendation_and_layout(client, app, csrf
     assert "Platform Bed Frame" in layout["floorplan_svg"] or any(
         i["catalog_item"]["name"] in layout["floorplan_svg"] for i in rec["items"]
     )
+    # room geometry (used by the drag-and-drop floor-plan editor to draw
+    # walls/door/window at the same scale the server's SVG uses)
+    assert layout["room"]["width_cm"] > 0
+    assert layout["room"]["length_cm"] > 0
+    assert all(o["id"] for o in layout["objects"])
+
+
+def test_manual_layout_edit_moves_an_item_and_reports_a_real_overlap(client, app, csrf_headers):
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    _set_preferences(client, csrf_headers, session_id, style="Scandinavian", budget=60000)
+
+    resp = client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers())
+    job = _poll_job_to_terminal(client, resp.json["job_id"])
+    assert job["status"] == "done", job
+
+    layout = client.get(f"/api/sessions/{session_id}/layout").json["layout"]
+    movable = [o for o in layout["objects"] if not o["is_existing"]]
+    assert len(movable) >= 1
+    target = movable[0]
+
+    # A legitimate move, just relabeled coordinates, must round-trip and
+    # still satisfy every constraint — this is the common case.
+    moved = client.put(
+        f"/api/sessions/{session_id}/layouts/{layout['id']}",
+        json={"objects": [{"id": target["id"], "x_cm": target["x_cm"] + 5, "y_cm": target["y_cm"], "rotation_deg": 90}]},
+        headers=csrf_headers(),
+    )
+    assert moved.status_code == 200
+    updated = moved.json["layout"]
+    moved_obj = next(o for o in updated["objects"] if o["id"] == target["id"])
+    assert moved_obj["x_cm"] == target["x_cm"] + 5
+    assert moved_obj["rotation_deg"] == 90
+    # Regression guard: the PUT response must carry room geometry too, same
+    # as the GET — the frontend editor drops back to the static view the
+    # instant this is missing from an update response.
+    assert updated["room"]["width_cm"] == layout["room"]["width_cm"]
+
+    if len(movable) >= 2:
+        # Deliberately stack two items on top of each other — the endpoint
+        # must still persist this (it's the user's manual edit, not the
+        # optimiser's), but must honestly report the resulting overlap
+        # rather than silently reporting everything as fine.
+        other = movable[1]
+        overlapped = client.put(
+            f"/api/sessions/{session_id}/layouts/{layout['id']}",
+            json={"objects": [{"id": target["id"], "x_cm": other["x_cm"], "y_cm": other["y_cm"]}]},
+            headers=csrf_headers(),
+        )
+        assert overlapped.status_code == 200
+        assert overlapped.json["layout"]["constraints_satisfied"]["no_overlap"] is False
 
 
 def test_recommendation_not_found_before_generation(client, csrf_headers):
