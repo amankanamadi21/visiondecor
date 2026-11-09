@@ -1,22 +1,24 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
-import { useAuth } from "../context/AuthContext";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { Skeleton } from "../components/Skeleton";
 import type { DesignSession } from "../api/types";
 
 export function DashboardPage() {
-  const { user, logout } = useAuth();
   const [sessions, setSessions] = useState<DesignSession[] | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DesignSession | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<{ sessions: DesignSession[] }>("/api/sessions").then((res) => setSessions(res.sessions));
   }, []);
 
-  async function handleDelete(session: DesignSession) {
-    const label = session.title ?? session.room_type ?? `Design #${session.id}`;
-    if (!window.confirm(`Delete "${label}" permanently? This cannot be undone.`)) return;
+  async function confirmDelete() {
+    const session = pendingDelete;
+    if (!session) return;
+    setPendingDelete(null);
     setError(null);
     setDeletingId(session.id);
     try {
@@ -31,21 +33,21 @@ export function DashboardPage() {
 
   return (
     <div className="dashboard-page">
-      <header className="dashboard-page__header">
-        <h1>VisionDecor</h1>
-        <div>
-          <span>{user?.name}</span>
-          <button onClick={() => logout()}>Log out</button>
-        </div>
-      </header>
-
       <Link to="/designs/new" className="button-primary">
         + New Design
       </Link>
 
       <h2>Your designs</h2>
       {error && <div className="auth-form__error">{error}</div>}
-      {sessions === null && <p>Loading…</p>}
+      {sessions === null && (
+        <ul className="session-list">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="session-list__item">
+              <Skeleton className="skeleton--text" />
+            </li>
+          ))}
+        </ul>
+      )}
       {sessions?.length === 0 && (
         <p className="dashboard-page__empty">
           No designs yet. Start your first one above — upload a room photo and tell us your style,
@@ -61,7 +63,7 @@ export function DashboardPage() {
             <button
               type="button"
               className="session-list__delete"
-              onClick={() => handleDelete(s)}
+              onClick={() => setPendingDelete(s)}
               disabled={deletingId === s.id}
             >
               {deletingId === s.id ? "Deleting…" : "Delete"}
@@ -69,6 +71,15 @@ export function DashboardPage() {
           </li>
         ))}
       </ul>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete this design?"
+        message={`Delete "${pendingDelete?.title ?? pendingDelete?.room_type ?? `Design #${pendingDelete?.id}`}" permanently? This cannot be undone.`}
+        confirmLabel="Delete"
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

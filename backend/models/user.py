@@ -56,6 +56,17 @@ class UserPreference(Base):
     default_budget: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)
 
+    # Personalization across sessions (2026-10-28): behavioral counts, not a
+    # trained model — how many times each style/category has ended up in an
+    # "add"/"keep" item across every session this user has ever generated.
+    # Read by ai.recommendation.personalization to nudge future scoring
+    # toward what this user has actually kept before, not just what they
+    # typed this time. {"Scandinavian": 4, "Modern": 1, ...} /
+    # {"bed": 3, "rug": 2, ...} — updated by
+    # backend.services.pipeline_stages after every successful generation.
+    style_affinity: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    category_affinity: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="preferences")

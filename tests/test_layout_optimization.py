@@ -9,12 +9,17 @@ not a preference.
 """
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from ai.layout_optimization.constraints import check_all_hard_constraints, no_overlap
 from ai.layout_optimization.optimizer import (
     LayoutInfeasibleError,
     PlacementSpec,
+    _find_initial_placement,
+    _try_grid_initial_placement,
+    _try_random_initial_placement,
     optimize_layout,
 )
 from ai.room_analysis.fixtures import FIXTURES
@@ -108,3 +113,59 @@ def test_rotation_is_always_one_of_the_four_valid_angles():
     result = optimize_layout(fixture.room, SAMPLE_SPECS, iterations=500)
     for item in result.placed_items:
         assert item.rotation_deg in (0, 90, 180, 270)
+
+
+# --- grid-based initial-placement fallback (2026-10-28) ---
+#
+# A real user hit LayoutInfeasibleError for a 300x300cm bedroom with 4
+# items — plausible given the room's small size, but the random-sampling
+# initial-placement search (no backtracking, no smarter strategy) could also
+# simply have gotten unlucky on a tight-but-solvable room. This fallback
+# exhaustively scans a grid of positions/rotations before giving up.
+
+
+def test_grid_placement_satisfies_every_hard_constraint():
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    placed = _try_grid_initial_placement(fixture.room, SAMPLE_SPECS)
+    assert placed is not None
+    all_items = [*fixture.room.existing_furniture, *placed]
+    assert no_overlap(all_items)
+    assert check_all_hard_constraints(fixture.room, placed)["no_overlap"]
+
+
+def test_grid_placement_returns_none_when_an_item_cannot_physically_fit():
+    tiny_room = RoomModel(
+        room_type="other", width_cm=50, length_cm=50,
+        openings=[Opening(kind="door", wall="south", position_cm=5, width_cm=20)],
+    )
+    huge_spec = [PlacementSpec(label="Huge Wardrobe", width_cm=300, depth_cm=300, height_cm=200)]
+    assert _try_grid_initial_placement(tiny_room, huge_spec) is None
+
+
+def test_find_initial_placement_falls_back_to_the_grid_scan_when_random_search_fails(monkeypatch):
+    """Simulates random sampling getting unlucky (not a real infeasibility)
+    by forcing it to always report failure — the deterministic grid fallback
+    must still find a real, constraint-satisfying arrangement rather than
+    the caller seeing a false LayoutInfeasibleError."""
+    import ai.layout_optimization.optimizer as optimizer_module
+
+    monkeypatch.setattr(optimizer_module, "_try_random_initial_placement", lambda room, specs, rng: None)
+
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    placed = _find_initial_placement(fixture.room, SAMPLE_SPECS, random.Random(1))
+
+    assert len(placed) == len(SAMPLE_SPECS)
+    all_items = [*fixture.room.existing_furniture, *placed]
+    assert no_overlap(all_items)
+
+
+def test_still_raises_layout_infeasible_when_genuinely_impossible():
+    """The grid fallback must not mask a REAL infeasibility — an item too
+    large for the room in every rotation still fails outright."""
+    tiny_room = RoomModel(
+        room_type="other", width_cm=50, length_cm=50,
+        openings=[Opening(kind="door", wall="south", position_cm=5, width_cm=20)],
+    )
+    huge_spec = [PlacementSpec(label="Huge Wardrobe", width_cm=300, depth_cm=300, height_cm=200)]
+    with pytest.raises(LayoutInfeasibleError):
+        optimize_layout(tiny_room, huge_spec, iterations=50)

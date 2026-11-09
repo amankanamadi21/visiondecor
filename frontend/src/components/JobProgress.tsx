@@ -11,6 +11,7 @@ const STAGE_LABELS: Record<string, string> = {
   recommendation: "Generating recommendations",
   layout_optimization: "Optimizing furniture layout",
   visualization: "Rendering visualization",
+  regenerate_visualization: "Trying a new render of your photo",
 };
 
 interface JobProgressProps {

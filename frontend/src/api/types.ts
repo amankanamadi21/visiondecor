@@ -32,7 +32,8 @@ export type JobStage =
   | "recommendation"
   | "layout_optimization"
   | "visualization"
-  | "generate_design";
+  | "generate_design"
+  | "regenerate_visualization";
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
 export interface Job {
@@ -79,6 +80,7 @@ export interface RecommendationItem {
     color_match: number;
     budget_fit: number;
     space_fit: number;
+    affinity: number;
     principle_citations: string[];
   };
   rationale: string;
@@ -183,6 +185,7 @@ export interface VisualizationInfo {
   id: number;
   provider: string;
   structure_preserving: boolean;
+  structure_similarity: number | null;
   cache_hit: boolean;
   image_url: string;
 }

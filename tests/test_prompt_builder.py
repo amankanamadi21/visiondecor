@@ -9,7 +9,7 @@ import pytest
 
 from ai.layout_optimization.optimizer import PlacementSpec, optimize_layout
 from ai.room_analysis.fixtures import FIXTURES
-from ai.visualization.prompt_builder import _article_for, build_edit_prompt
+from ai.visualization.prompt_builder import _article_for, build_edit_prompt, build_refinement_prompt
 
 # Deliberately modest sizes — must fit comfortably in the smallest fixture
 # (study_room_industrial, 260x300cm, already containing an existing desk).
@@ -119,3 +119,60 @@ def test_palette_included_when_provided():
 )
 def test_article_selection(label, expected):
     assert _article_for(label) == expected
+
+
+# --- build_refinement_prompt (2026-10-28) — chains onto a previously
+# generated image instead of re-describing the whole room every time ---
+
+
+def test_refinement_prompt_omits_items_already_in_the_previous_image():
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    result = optimize_layout(fixture.room, SPECS, iterations=300)
+    all_items = [*fixture.room.existing_furniture, *result.placed_items]
+    previous_ids = {item.catalog_item_id for item in result.placed_items}  # everything already rendered once
+
+    prompt = build_refinement_prompt(fixture.room, all_items, previous_ids, [], style="Scandinavian")
+
+    for item in result.placed_items:
+        assert f"add {_article_for(item.label)} {item.label.lower()}" not in prompt.lower()
+    assert "already been edited once" in prompt.lower()
+
+
+def test_refinement_prompt_describes_only_the_newly_added_item():
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    result = optimize_layout(fixture.room, SPECS, iterations=300)
+    for i, item in enumerate(result.placed_items):
+        item.catalog_item_id = 100 + i  # SPECS don't carry real catalog ids — give each a distinct one
+    all_items = [*fixture.room.existing_furniture, *result.placed_items]
+    # Everything except the first placed item was already in the previous image.
+    previous_ids = {item.catalog_item_id for item in result.placed_items[1:]}
+
+    prompt = build_refinement_prompt(fixture.room, all_items, previous_ids, [], style="Scandinavian")
+
+    assert result.placed_items[0].label.lower() in prompt.lower()
+    for item in result.placed_items[1:]:
+        assert f"add {_article_for(item.label)} {item.label.lower()}" not in prompt.lower()
+
+
+def test_refinement_prompt_mentions_removed_items():
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    result = optimize_layout(fixture.room, SPECS, iterations=300)
+    all_items = [*fixture.room.existing_furniture, *result.placed_items]
+    previous_ids = {item.catalog_item_id for item in result.placed_items}
+
+    prompt = build_refinement_prompt(
+        fixture.room, all_items, previous_ids, ["Old Floor Lamp"], style="Scandinavian"
+    )
+
+    assert "remove the old floor lamp" in prompt.lower()
+
+
+def test_refinement_prompt_never_says_redecorate():
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    result = optimize_layout(fixture.room, SPECS, iterations=300)
+    all_items = [*fixture.room.existing_furniture, *result.placed_items]
+    prompt = build_refinement_prompt(fixture.room, all_items, set(), [], style="Scandinavian")
+    assert "redecorate" not in prompt.lower()
+    # Explicitly told NOT to restart from scratch — the opposite instruction
+    # of a from-scratch prompt, not an absence of the phrase.
+    assert "do not start over" in prompt.lower()

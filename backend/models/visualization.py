@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import Boolean, ForeignKey, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.models.base import Base, TimestampMixin
@@ -32,6 +32,11 @@ class Visualization(Base, TimestampMixin):
     prompt_used: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     structure_preserving: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # The input/output structural-similarity score (ai/visualization/similarity.py)
+    # that `structure_preserving` was gated on — None when the provider never
+    # attempted genuine image editing (a pure text-to-image fallback), so the
+    # claim was never on the table to begin with.
+    structure_similarity: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     layout: Mapped["Layout"] = relationship(back_populates="visualizations")  # noqa: F821

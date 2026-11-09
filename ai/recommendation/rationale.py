@@ -35,6 +35,7 @@ def build_rationale(
     currency: str,
     preferred_style: str,
     principles: list[RetrievedPrinciple],
+    affinity: float | None = None,
 ) -> str:
     clauses = []
 
@@ -60,6 +61,13 @@ def build_rationale(
         clauses.append("fits comfortably in the available space")
     elif space_fit < 0.5:
         clauses.append("large relative to the available space — may feel tight")
+
+    # Only mentioned when clearly above the neutral 0.5 (no-history) score —
+    # otherwise every rationale would carry a meaningless "0.5 affinity"
+    # clause for new users or never-seen styles/categories (see
+    # ai.recommendation.personalization's neutral-score convention).
+    if affinity is not None and affinity >= 0.7:
+        clauses.append("a style and category you've favored across your past designs")
 
     rationale = f"Recommended {item_name}: " + "; ".join(clauses) + "."
 

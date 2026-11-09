@@ -181,3 +181,40 @@ def test_zero_budget_still_returns_a_closest_fit_flagged_over(app):
     assert len(result.items) > 0  # still recommends something per category, per D019
     assert result.within_budget is False
     assert any("over" in item.rationale.lower() for item in result.items)
+
+
+def test_no_affinity_history_scores_neutral_and_is_unaffected(app):
+    # A brand-new user (no style_affinity/category_affinity passed, same as
+    # pipeline_stages omitting them for a first-ever UserPreference row)
+    # must produce the exact same scores as before personalization existed.
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+        )
+    assert len(result.items) > 0
+    for item in result.items:
+        assert item.score_breakdown["affinity"] == 0.5
+
+
+def test_affinity_history_changes_the_score_for_a_matching_category(app):
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        baseline = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+        )
+        bed_item = next(i for i in baseline.items if i.category == "bed")
+
+        personalized = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Scandinavian", preferred_colors=["white"], budget=100000,
+            style_affinity={"Scandinavian": 5}, category_affinity={"bed": 5},
+        )
+        personalized_bed_item = next(i for i in personalized.items if i.category == "bed")
+
+    assert bed_item.score_breakdown["affinity"] == 0.5
+    assert personalized_bed_item.score_breakdown["affinity"] == 1.0
+    assert personalized_bed_item.total_score > bed_item.total_score
+    assert "favored across your past designs" in personalized_bed_item.rationale

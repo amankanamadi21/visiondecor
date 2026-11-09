@@ -2398,6 +2398,53 @@ rule-based expectations while guaranteeing zero real LLM calls from the test sui
 never called; Gemini fails → OpenAI called; both fail → rules), all via monkeypatching — no real network
 call in any test, paid or free. Full suite: 201 passed, 3 skipped, confirmed stable on a second run.
 
+## Cross-session personalization + real PDF report export — 2026-10-28
+
+**Requested** as two of the "what features could be added" suggestions. Both had a real design
+decision inside them, checked with the user before building:
+- Personalization: preference-affinity scoring (chosen) vs. carry-forward defaults vs. embedding
+  similarity.
+- Report: a real server-generated PDF file (chosen) vs. upgrading the existing browser
+  print-to-PDF (FR-10) stylesheet.
+
+**Personalization — built:** `ai/recommendation/personalization.py` (new, pure functions, no
+training, no embeddings) tracks per-user behavioral counts — how many times each style/category has
+ended up in an "add"/"keep" item across every design a user has ever generated —
+on the already-existing-but-previously-unused `UserPreference` model (alembic migration
+`fe48b0aca693`, two new JSONB columns). Wired in as a 5th, minority-weight term
+(`AFFINITY_WEIGHT = 0.15`, existing weights rebalanced to sum to 1.0 — `STYLE 0.30 / COLOR 0.15 /
+BUDGET 0.20 / SPACE 0.20`) in `ai/recommendation/scoring.py`, cited in the rationale only when
+clearly above the neutral 0.5 no-history score (`ai/recommendation/rationale.py`). Deliberately not
+redundant with `style_match`: affinity reflects what a user has *actually kept* across potentially
+many sessions, not just this session's typed preference — it can tie-break between two items that
+both match the current style equally. `backend/services/pipeline_stages.py` loads (or creates) the
+user's `UserPreference` row before generating and updates its counts after, from genuinely
+kept/added items only (never items that were scored but lost, or later removed).
+
+**Report — built:** `ai/export/pdf_report.py` (new) generates a real, downloadable PDF — cover info,
+recommendation list with rationale, the exact same floor-plan SVG the app already renders (via
+`svglib`, which parses the SVG directly into a ReportLab Drawing — no reimplementation, no
+rasterization). New endpoint `GET /api/sessions/<id>/report.pdf`. Pure-Python dependencies only
+(`reportlab`, `svglib`) — no system packages (no Cairo/Pango/poppler), consistent with this
+project's low-infrastructure-cost preference. Frontend's old `window.print()` "Export as PDF" button
+replaced with a real fetch+blob download.
+
+**Verified live**, not just unit-tested: ran the real pipeline end-to-end via the running Docker app
+— a new user's first design scored affinity exactly 0.5 (neutral, unaffected) for every item; a
+second design by the *same* user showed the exact same items scoring affinity 1.0, proving the
+cross-session carryover actually persists and applies. Downloaded the real PDF via HTTP, confirmed
+valid `%PDF` bytes and correct `Content-Disposition`, and visually rendered it — the report showed
+the real item names, prices, budget allocations, and rationale from that live recommendation, not
+placeholder content.
+
+**Tests:** `tests/test_personalization.py` (7 new, pure-function). `tests/test_recommendation.py` (2
+new — no-history neutrality, and a controlled before/after showing affinity history changes both the
+score and the rationale). `tests/test_design.py` (4 new — PDF is a real downloadable file, works even
+before any generation exists, 404s for another user's session, and a real generation actually updates
+the user's affinity row in the database). Full suite: 213 passed, 3 skipped (one pre-existing,
+unrelated flake in `test_visualization.py` — a cold ML-model-loading timeout, confirmed by rerunning
+it alone, where it passed in 641s).
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

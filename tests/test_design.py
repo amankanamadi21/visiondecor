@@ -214,3 +214,58 @@ def test_preferences_reject_invalid_style(client, csrf_headers):
         headers=csrf_headers(),
     )
     assert resp.status_code == 400
+
+
+def test_report_pdf_is_a_real_downloadable_file(client, app, csrf_headers):
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    _set_preferences(client, csrf_headers, session_id, style="Scandinavian", budget=60000)
+
+    resp = client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers())
+    job = _poll_job_to_terminal(client, resp.json["job_id"])
+    assert job["status"] == "done", job
+
+    report = client.get(f"/api/sessions/{session_id}/report.pdf")
+    assert report.status_code == 200
+    assert report.content_type == "application/pdf"
+    assert report.data.startswith(b"%PDF")
+    assert "attachment" in report.headers["Content-Disposition"]
+
+
+def test_report_pdf_works_before_any_generation(client, csrf_headers):
+    # No recommendation yet — must still return a (minimal) real PDF, not error.
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    report = client.get(f"/api/sessions/{session_id}/report.pdf")
+    assert report.status_code == 200
+    assert report.data.startswith(b"%PDF")
+
+
+def test_report_pdf_404s_for_another_users_session(client, app, csrf_headers):
+    _register_and_login(client, email="owner@example.com")
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    client.post("/api/auth/logout", headers=csrf_headers())
+    _register_and_login(client, email="intruder@example.com")
+    assert client.get(f"/api/sessions/{session_id}/report.pdf").status_code == 404
+
+
+def test_generation_updates_the_users_personalization_affinity(client, app, csrf_headers):
+    from backend.models.user import User, UserPreference
+
+    _register_and_login(client, email="affinity@example.com")
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    _set_preferences(client, csrf_headers, session_id, style="Scandinavian", budget=60000)
+
+    resp = client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers())
+    job = _poll_job_to_terminal(client, resp.json["job_id"])
+    assert job["status"] == "done", job
+
+    with app.app_context():
+        with Session(get_engine()) as db:
+            user = db.query(User).filter_by(email="affinity@example.com").first()
+            pref = db.query(UserPreference).filter_by(user_id=user.id).first()
+            assert pref is not None
+            assert pref.style_affinity.get("Scandinavian", 0) >= 1
+            assert sum(pref.category_affinity.values()) >= 1

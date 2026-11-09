@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { FloorPlanView } from "../components/FloorPlanView";
+import { Skeleton } from "../components/Skeleton";
 import type { DesignSession, IterationSummary, Layout, Recommendation } from "../api/types";
 
 interface Side {
@@ -77,7 +78,14 @@ export function CompareDesignsPage() {
     );
   }
 
-  if (!session || iterations === null) return <div className="design-detail-page">Loading…</div>;
+  if (!session || iterations === null) {
+    return (
+      <div className="design-detail-page">
+        <Skeleton className="skeleton--title" />
+        <Skeleton className="skeleton--block" />
+      </div>
+    );
+  }
 
   if (iterations.length < 2) {
     return (
@@ -175,7 +183,7 @@ function CompareColumn({
           {side.layout.floorplan_svg && <FloorPlanView svg={side.layout.floorplan_svg} />}
         </>
       ) : (
-        <p>Loading…</p>
+        <Skeleton className="skeleton--block" />
       )}
     </div>
   );

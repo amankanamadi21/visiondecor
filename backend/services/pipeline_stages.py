@@ -155,6 +155,7 @@ def run_style_recognition_for_upload(
 
 def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, session_id: int, session_factory) -> None:
     from ai.layout_optimization.optimizer import LayoutInfeasibleError, PlacementSpec, optimize_layout
+    from ai.recommendation.personalization import update_affinity
     from ai.recommendation.scoring import generate_recommendation
     from ai.room_analysis.db_adapter import load_room_model_from_db
     from backend.models.layout import Layout, LayoutObject
@@ -236,6 +237,18 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             # or layout scoring at all.
             wall_color = deltas.get("wall_color")
 
+        # Cross-session personalization (2026-10-28) — see
+        # ai.recommendation.personalization. One row per user, created on
+        # first use; a brand-new user has empty dicts, which score_candidate
+        # treats as neutral (0.5), so their first-ever design is unaffected.
+        from backend.models.user import UserPreference
+
+        user_pref = db.query(UserPreference).filter_by(user_id=design_session.user_id).first()
+        if user_pref is None:
+            user_pref = UserPreference(user_id=design_session.user_id, currency=design_session.currency)
+            db.add(user_pref)
+            db.flush()
+
         rec_result = generate_recommendation(
             db,
             room=loaded.room,
@@ -249,6 +262,8 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             drop_lowest_priority_categories=drop_categories,
             add_extra_categories=add_categories,
             forced_categories=forced_categories,
+            style_affinity=user_pref.style_affinity,
+            category_affinity=user_pref.category_affinity,
         )
         report_progress(45)
 
@@ -284,6 +299,20 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
                     quantity=1,
                 )
             )
+
+        # Update this user's affinity counts from what this iteration
+        # genuinely kept/added — never from items that were merely scored
+        # but lost, or later removed (see
+        # ai.recommendation.personalization.update_affinity's docstring).
+        kept_items = [
+            (scored.catalog_item.style_tags, scored.category)
+            for scored in rec_result.items
+            if scored.action in ("add", "keep")
+        ]
+        user_pref.style_affinity, user_pref.category_affinity = update_affinity(
+            user_pref.style_affinity, user_pref.category_affinity, kept_items
+        )
+
         db.commit()
         report_progress(55)
 
@@ -334,14 +363,104 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
         db.commit()
         report_progress(90)
 
-        _attempt_visualization(db, layout, analysis, loaded, rec_result, design_session, layout_result, wall_color)
+        _attempt_visualization(
+            db, layout, analysis, loaded, rec_result, design_session, layout_result, recommendation, wall_color
+        )
         report_progress(100)
     finally:
         db.close()
 
 
+def _build_default_providers_from_env():
+    import os
+
+    from ai.visualization.render_service import build_default_providers
+
+    return build_default_providers(
+        os.environ.get("GEMINI_API_KEY", "").strip() or None,
+        os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip() or None,
+        os.environ.get("CLOUDFLARE_API_TOKEN", "").strip() or None,
+        os.environ.get("HUGGINGFACE_API_TOKEN", "").strip() or None,
+        os.environ.get("OPENAI_API_KEY", "").strip() or None,
+    )
+
+
+def _save_visualization(db, layout_id: int, design_session, result, prompt: str, filename_suffix: str = "") -> None:
+    """Shared by both the normal generate pipeline and the manual
+    "regenerate" job — writes the rendered image to disk, records it on the
+    layout, and updates the lightweight provider-reliability counters
+    (ai/visualization/provider_stats.py) whenever the provider actually
+    attempted a structure-preserving edit (never for a pure text-to-image
+    provider, whose output was never a candidate for that claim at all)."""
+    import os
+
+    from ai.visualization.provider_stats import record_attempt
+    from backend.models.visualization import Visualization
+
+    generated_dir = os.environ.get("GENERATED_DIR", "./generated")
+    image_dir = os.path.join(generated_dir, str(design_session.user_id), str(design_session.id))
+    os.makedirs(image_dir, exist_ok=True)
+    # Stored as an absolute path — Flask's send_file (backend/api/design.py's
+    # get_visualization_image) resolves a relative path against app.root_path
+    # (backend/), not this process's cwd (the repo root, per this project's
+    # documented run command), which silently 404s whenever they differ.
+    image_path = os.path.abspath(os.path.join(image_dir, f"layout_{layout_id}{filename_suffix}.jpg"))
+    with open(image_path, "wb") as f:
+        f.write(result.image_bytes)
+
+    if result.structure_similarity is not None:
+        record_attempt(generated_dir, result.provider_name, result.structure_preserving)
+
+    db.add(
+        Visualization(
+            layout_id=layout_id, provider=result.provider_name, image_path=image_path,
+            prompt_used=prompt, structure_preserving=result.structure_preserving,
+            structure_similarity=result.structure_similarity, cache_hit=result.cache_hit,
+        )
+    )
+    db.commit()
+
+
+def _previous_iteration_visualization(db, session_id: int, current_iteration: int):
+    """The previous iteration's Recommendation + its most recent Visualization
+    row, if one was actually produced — None/None for the first iteration,
+    or if that attempt never produced an image (every provider was
+    unconfigured/failed at the time) or its file has since gone missing.
+    Chaining an edit onto a nonexistent image isn't possible, so in either
+    case the caller falls back to editing the original photo from scratch."""
+    import os
+
+    from backend.models.layout import Layout
+    from backend.models.recommendation import Recommendation
+    from backend.models.visualization import Visualization
+
+    if current_iteration <= 1:
+        return None, None
+
+    previous_recommendation = (
+        db.query(Recommendation).filter_by(session_id=session_id, iteration=current_iteration - 1).first()
+    )
+    if previous_recommendation is None:
+        return None, None
+
+    previous_layout = db.query(Layout).filter_by(recommendation_id=previous_recommendation.id).first()
+    if previous_layout is None:
+        return None, None
+
+    previous_visualization = (
+        db.query(Visualization)
+        .filter_by(layout_id=previous_layout.id)
+        .order_by(Visualization.created_at.desc())
+        .first()
+    )
+    if previous_visualization is None or not os.path.exists(previous_visualization.image_path):
+        return None, None
+
+    return previous_recommendation, previous_visualization
+
+
 def _attempt_visualization(
-    db, layout, analysis, loaded, rec_result, design_session, layout_result, wall_color: str | None = None
+    db, layout, analysis, loaded, rec_result, design_session, layout_result, recommendation, wall_color: str | None = None
 ) -> None:
     """Best-effort — a missing/failed provider is a normal, expected state
     (no GEMINI_API_KEY configured is the documented default), not a job
@@ -351,60 +470,155 @@ def _attempt_visualization(
     import os
 
     from ai.visualization.cache import RenderCache
-    from ai.visualization.prompt_builder import build_edit_prompt
-    from ai.visualization.render_service import build_default_providers, render_with_fallback
-    from backend.models.visualization import Visualization
+    from ai.visualization.prompt_builder import build_edit_prompt, build_refinement_prompt
+    from ai.visualization.provider_stats import order_by_reliability
+    from ai.visualization.render_service import render_with_fallback
 
     original_path = analysis.image.original_path
     if original_path.startswith("FIXTURE:") or not os.path.exists(original_path):
         return  # dev-script-only fixture (scripts/seed_fixture_analysis.py) — no real photo bytes to edit
 
-    providers = build_default_providers(
-        os.environ.get("GEMINI_API_KEY", "").strip() or None,
-        os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip() or None,
-        os.environ.get("CLOUDFLARE_API_TOKEN", "").strip() or None,
-        os.environ.get("HUGGINGFACE_API_TOKEN", "").strip() or None,
-        os.environ.get("OPENAI_API_KEY", "").strip() or None,
-    )
+    providers = _build_default_providers_from_env()
     if not providers:
         return  # no provider configured — expected default state, not an error
+
+    generated_dir = os.environ.get("GENERATED_DIR", "./generated")
+    providers = order_by_reliability(providers, generated_dir)
 
     all_items = [*loaded.room.existing_furniture, *layout_result.placed_items]
     replaces_by_catalog_id = {
         scored.catalog_item.id: scored.replaces_labels for scored in rec_result.items if scored.action == "replace"
     }
-    prompt = build_edit_prompt(
-        loaded.room, all_items, style=design_session.preferred_style, palette=rec_result.palette,
-        replaces_by_catalog_id=replaces_by_catalog_id, wall_color=wall_color,
-    )
 
-    with open(original_path, "rb") as f:
+    # Chain onto the previous iteration's actual generated image rather than
+    # re-editing the original photo every time (2026-10-28 — a user reported
+    # every feedback round produced a completely unrelated-looking room,
+    # because each iteration re-described and re-edited the UNTOUCHED
+    # original photo from scratch instead of building on the last edit).
+    previous_recommendation, previous_visualization = _previous_iteration_visualization(
+        db, design_session.id, recommendation.iteration
+    )
+    if previous_visualization is not None:
+        previous_catalog_item_ids = {item.catalog_item_id for item in previous_recommendation.items}
+        current_catalog_item_ids = {scored.catalog_item.id for scored in rec_result.items}
+        removed_labels = [
+            item.catalog_item.name
+            for item in previous_recommendation.items
+            if item.catalog_item_id not in current_catalog_item_ids
+        ]
+        prompt = build_refinement_prompt(
+            loaded.room, all_items, previous_catalog_item_ids, removed_labels,
+            style=design_session.preferred_style, palette=rec_result.palette,
+            replaces_by_catalog_id=replaces_by_catalog_id, wall_color=wall_color,
+        )
+        base_image_path = previous_visualization.image_path
+    else:
+        prompt = build_edit_prompt(
+            loaded.room, all_items, style=design_session.preferred_style, palette=rec_result.palette,
+            replaces_by_catalog_id=replaces_by_catalog_id, wall_color=wall_color,
+        )
+        base_image_path = original_path
+
+    with open(base_image_path, "rb") as f:
         room_photo_bytes = f.read()
 
-    generated_dir = os.environ.get("GENERATED_DIR", "./generated")
     cache = RenderCache(os.path.join(generated_dir, "render_cache"))
     result = render_with_fallback(room_photo_bytes, prompt, providers, cache)
     if result is None:
         return  # every configured provider failed — logged in render_service, not fatal here
 
-    image_dir = os.path.join(generated_dir, str(design_session.user_id), str(design_session.id))
-    os.makedirs(image_dir, exist_ok=True)
-    # Stored as an absolute path — Flask's send_file (backend/api/design.py's
-    # get_visualization_image) resolves a relative path against app.root_path
-    # (backend/), not this process's cwd (the repo root, per this project's
-    # documented run command), which silently 404s whenever they differ.
-    image_path = os.path.abspath(os.path.join(image_dir, f"layout_{layout.id}.jpg"))
-    with open(image_path, "wb") as f:
-        f.write(result.image_bytes)
+    _save_visualization(db, layout.id, design_session, result, prompt)
 
-    db.add(
-        Visualization(
-            layout_id=layout.id, provider=result.provider_name, image_path=image_path,
-            prompt_used=prompt, structure_preserving=result.structure_preserving,
-            cache_hit=result.cache_hit,
+
+def run_regenerate_visualization(job_id: int, report_progress: Callable[[int], None], *, session_id: int, session_factory) -> None:
+    """A manual "I don't like this image, try again" request — distinct from
+    feedback (which may also change recommendations/layout). Re-renders from
+    the ORIGINAL photo using the exact prompt that produced the current
+    visualization, bypassing the render cache so a provider is actually
+    called again rather than handing back the same cached image. Does not
+    touch the recommendation or layout at all."""
+    import os
+    import time
+
+    from ai.visualization.cache import RenderCache
+    from ai.visualization.provider_stats import order_by_reliability
+    from ai.visualization.render_service import render_with_fallback
+    from backend.models.layout import Layout
+    from backend.models.recommendation import Recommendation
+    from backend.models.room import RoomAnalysis, RoomImage
+    from backend.models.session import DesignSession
+    from backend.models.visualization import Visualization
+
+    db: Session = session_factory()
+    try:
+        design_session = db.get(DesignSession, session_id)
+        if design_session is None:
+            raise PipelineStageError("session_not_found", "This design session no longer exists.")
+        report_progress(10)
+
+        recommendation = (
+            db.query(Recommendation).filter_by(session_id=session_id).order_by(Recommendation.iteration.desc()).first()
         )
-    )
-    db.commit()
+        if recommendation is None:
+            raise PipelineStageError(
+                "recommendation_missing", "Generate a design before requesting a new render attempt."
+            )
+        layout = db.query(Layout).filter_by(recommendation_id=recommendation.id).first()
+        if layout is None:
+            raise PipelineStageError("layout_missing", "This design has no layout to render yet.")
+        previous_visualization = (
+            db.query(Visualization).filter_by(layout_id=layout.id).order_by(Visualization.created_at.desc()).first()
+        )
+        if previous_visualization is None:
+            raise PipelineStageError(
+                "visualization_missing", "No previous render exists for this design to retry."
+            )
+
+        analysis = db.execute(
+            select(RoomAnalysis)
+            .join(RoomImage, RoomAnalysis.image_id == RoomImage.id)
+            .where(RoomImage.session_id == session_id)
+            .order_by(RoomAnalysis.created_at.desc())
+        ).scalars().first()
+        original_path = analysis.image.original_path if analysis is not None else None
+        if not original_path or original_path.startswith("FIXTURE:") or not os.path.exists(original_path):
+            raise PipelineStageError(
+                "photo_unavailable", "The original room photo is no longer available to render from."
+            )
+        report_progress(30)
+
+        providers = _build_default_providers_from_env()
+        if not providers:
+            raise PipelineStageError(
+                "no_render_provider", "No image-generation provider is currently configured."
+            )
+        generated_dir = os.environ.get("GENERATED_DIR", "./generated")
+        providers = order_by_reliability(providers, generated_dir)
+
+        with open(original_path, "rb") as f:
+            room_photo_bytes = f.read()
+
+        cache = RenderCache(os.path.join(generated_dir, "render_cache"))
+        result = render_with_fallback(
+            room_photo_bytes, previous_visualization.prompt_used, providers, cache, bypass_cache=True
+        )
+        if result is None:
+            raise PipelineStageError(
+                "render_failed", "Every configured image-generation provider failed. Please try again later."
+            )
+        report_progress(80)
+
+        # A fresh suffix — unlike a normal iteration (new layout.id each
+        # time), a manual retry re-renders the SAME layout, so reusing the
+        # un-suffixed filename would silently overwrite the file any earlier
+        # Visualization row for this layout still points at.
+        _save_visualization(
+            db, layout.id, design_session, result, previous_visualization.prompt_used,
+            filename_suffix=f"_retry_{int(time.time())}",
+        )
+        report_progress(100)
+    finally:
+        db.close()
 
 
 def _not_yet_implemented(stage_name: str, decision_ref: str):

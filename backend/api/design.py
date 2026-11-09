@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from sqlalchemy import select
 
@@ -456,6 +456,58 @@ def get_latest_recommendation(session_id: int):
     return jsonify({"recommendation": payload})
 
 
+@bp.get("/<int:session_id>/report.pdf")
+@login_required
+def get_design_report_pdf(session_id: int):
+    """A real, downloadable report file — unlike FR-10's browser
+    print-to-PDF, this doesn't require the viewer to have the app open, and
+    is a genuine file that can be emailed or attached."""
+    from ai.export.pdf_report import generate_report_pdf
+    from ai.visualization.floorplan import render_floorplan_svg
+    from backend.models.session import DesignSession
+
+    db = get_session()
+    design_session = get_owned_session(db, session_id, g.user.id)
+
+    iteration = request.args.get("iteration", type=int)
+    rec = _get_recommendation(db, session_id, iteration)
+    recommendation = _recommendation_dict(rec) if rec is not None else None
+
+    room = _load_room_model(db, session_id)
+    floorplan_svg = None
+    if rec is not None and room is not None:
+        layout = (
+            db.query(Layout)
+            .filter_by(recommendation_id=rec.id)
+            .order_by(Layout.created_at.desc())
+            .first()
+        )
+        if layout is not None:
+            _decorate_categories(db, layout)
+            floorplan_svg = render_floorplan_svg(room, layout.objects, title="Optimized Layout")
+
+    session_info = {
+        "title": design_session.title,
+        "room_type": design_session.room_type,
+        "preferred_style": design_session.preferred_style,
+        "preferred_colors": design_session.preferred_colors,
+        "budget": float(design_session.budget) if design_session.budget else None,
+        "currency": design_session.currency,
+    }
+    pdf_bytes = generate_report_pdf(
+        session_info=session_info,
+        recommendation=recommendation,
+        floorplan_svg=floorplan_svg,
+        is_sample_room=_session_used_sample_room(db, session_id),
+    )
+    filename = f"visiondecor-design-{session_id}.pdf"
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @bp.get("/<int:session_id>/layout")
 @login_required
 def get_latest_layout(session_id: int):
@@ -493,8 +545,13 @@ def get_latest_layout(session_id: int):
             "provider": visualization.provider,
             # D003/D023 disclosure requirement — the UI must be able to tell
             # the user whether this specific image came from genuine image
-            # editing (geometry preserved by construction) or not.
+            # editing (geometry preserved by construction) or not. True here
+            # also required passing the post-generation structural-similarity
+            # check (ai/visualization/similarity.py) — attempting an edit via
+            # the provider's API is not by itself proof the output preserved
+            # the room's structure.
             "structure_preserving": visualization.structure_preserving,
+            "structure_similarity": visualization.structure_similarity,
             "cache_hit": visualization.cache_hit,
             "image_url": f"/api/sessions/{session_id}/visualization/{visualization.id}/image",
         }
@@ -502,6 +559,32 @@ def get_latest_layout(session_id: int):
         else None
     )
     return jsonify({"layout": payload})
+
+
+@bp.post("/<int:session_id>/visualization/regenerate")
+@login_required
+def regenerate_visualization(session_id: int):
+    """A manual "I don't like this image, try again" request — re-renders
+    from the original photo with the same prompt as the current
+    visualization, bypassing the render cache so a provider is actually
+    called again. Does not touch recommendations or layout."""
+    db = get_session()
+    get_owned_session(db, session_id, g.user.id)  # raises 404 if not owned
+
+    job_runner = current_app.config["VD_JOB_RUNNER"]
+
+    def _work(job_id: int, report_progress):
+        from backend.db import get_engine
+        from backend.services.pipeline_stages import run_regenerate_visualization
+        from sqlalchemy.orm import Session as SASession
+
+        run_regenerate_visualization(
+            job_id, report_progress, session_id=session_id,
+            session_factory=lambda: SASession(get_engine()),
+        )
+
+    job_id = job_runner.submit(session_id, JobStage.REGENERATE_VISUALIZATION, _work)
+    return jsonify({"job_id": job_id}), 202
 
 
 @bp.put("/<int:session_id>/layouts/<int:layout_id>")

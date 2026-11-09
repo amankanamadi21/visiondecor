@@ -89,6 +89,10 @@ class JobStage(str, enum.Enum):
     # future finer-grained progress breakdown if that's ever worth the
     # added complexity of chaining jobs across background threads.
     GENERATE_DESIGN = "generate_design"
+    # A manual "I don't like this image, try again" request (2026-10-28) —
+    # re-renders only the visualization from the original photo, bypassing
+    # the render cache, without touching recommendations/layout at all.
+    REGENERATE_VISUALIZATION = "regenerate_visualization"
 
 
 class Job(Base, TimestampMixin):

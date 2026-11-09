@@ -36,6 +36,7 @@ INITIAL_TEMPERATURE = 1.0
 COOLING_RATE = 0.995
 MAX_INITIAL_PLACEMENT_ATTEMPTS_PER_ITEM = 300
 MAX_INITIAL_PLACEMENT_RESTARTS = 50
+GRID_FALLBACK_STEP_CM = 20.0
 
 
 class LayoutInfeasibleError(Exception):
@@ -104,11 +105,72 @@ def _try_random_initial_placement(room: RoomModel, specs: list[PlacementSpec], r
     return placed
 
 
+def _first_feasible_grid_position(
+    room: RoomModel, spec: PlacementSpec, rotation: int, placed: list[FurnitureItem]
+) -> FurnitureItem | None:
+    item = FurnitureItem(
+        label=spec.label, width_cm=spec.width_cm, depth_cm=spec.depth_cm, height_cm=spec.height_cm,
+        category=spec.category, catalog_item_id=spec.catalog_item_id, rotation_deg=rotation,
+    )
+    w, d = item.footprint_wh
+    if w > room.width_cm or d > room.length_cm:
+        return None
+    x = w / 2
+    while x <= room.width_cm - w / 2 + 1e-9:
+        y = d / 2
+        while y <= room.length_cm - d / 2 + 1e-9:
+            item.x_cm = x
+            item.y_cm = y
+            if candidate_is_feasible(room, item, placed):
+                return copy.deepcopy(item)
+            y += GRID_FALLBACK_STEP_CM
+        x += GRID_FALLBACK_STEP_CM
+    return None
+
+
+def _try_grid_initial_placement(room: RoomModel, specs: list[PlacementSpec]) -> list[FurnitureItem] | None:
+    """Deterministic fallback for when random sampling
+    (`_try_random_initial_placement`) can't find a feasible start after
+    `MAX_INITIAL_PLACEMENT_RESTARTS` tries. Random sampling can miss a
+    tight-but-genuinely-solvable arrangement purely by bad luck — this
+    exhaustively scans a coarse grid of candidate positions and rotations
+    instead, which is far more likely to find one if it exists.
+
+    Largest items are placed first (a standard greedy bin-packing heuristic
+    — the hardest item to fit gets first pick of free space, while there's
+    still the most of it).
+
+    ponytail: one greedy pass over items in size order, no backtracking
+    across placement order or position if a later item can't fit — not a
+    true exhaustive search of all arrangements. Upgrade to backtracking (or
+    try a few different orderings) if real rooms still false-negative after
+    this."""
+    ordered_specs = sorted(specs, key=lambda s: s.width_cm * s.depth_cm, reverse=True)
+    placed: list[FurnitureItem] = []
+    for spec in ordered_specs:
+        found_item = None
+        for rotation in VALID_ROTATIONS:
+            found_item = _first_feasible_grid_position(room, spec, rotation, placed)
+            if found_item is not None:
+                break
+        if found_item is None:
+            return None
+        placed.append(found_item)
+    if not all_items_reachable(room, placed):
+        return None
+    return placed
+
+
 def _find_initial_placement(room: RoomModel, specs: list[PlacementSpec], rng: random.Random) -> list[FurnitureItem]:
     for _ in range(MAX_INITIAL_PLACEMENT_RESTARTS):
         result = _try_random_initial_placement(room, specs, rng)
         if result is not None:
             return result
+
+    grid_result = _try_grid_initial_placement(room, specs)
+    if grid_result is not None:
+        return grid_result
+
     raise LayoutInfeasibleError(
         f"Could not find any arrangement of {len(specs)} item(s) satisfying every hard constraint "
         f"(no overlap, in bounds, door clear, window not blocked, all items reachable) in a "

@@ -98,8 +98,10 @@ def build_edit_prompt(
     room_label = room.room_type.replace("_", " ")
     kept_aspects = "walls, windows, doors, floor, wall art, colors" if not wall_color else "windows, doors, floor, wall art, furniture colors"
     sentences = [
-        f"This is a real photo of a {room_label}. Keep everything in the photo exactly as it is — "
-        f"the same {kept_aspects}, and camera perspective — except for the specific additions below."
+        f"This is a real photo of a {room_label}. Do not invent a different room, change its layout, "
+        f"camera angle, or lighting, or replace it with a generic stock-photo interior — edit this exact "
+        f"photo in place. Keep everything in the photo exactly as it is — the same {kept_aspects}, room "
+        f"dimensions and proportions, and camera perspective — except for the specific additions below."
     ]
     if wall_color:
         sentences.append(f"Paint the walls {wall_color}, keeping their exact shape, position, and texture.")
@@ -115,6 +117,69 @@ def build_edit_prompt(
             # A real image edit, not just updated metadata — the old item is
             # still visible in the actual photo pixels, so the model needs
             # to be told explicitly to remove it, or it ends up with both.
+            old = ", ".join(replacing)
+            sentences.append(f"Replace the existing {old} with {article} {item.label.lower()}, in a {style} style.")
+            continue
+        nearest = _nearest_existing_item(item, all_items)
+        position = f"near the {nearest[0].label.lower()}" if nearest is not None else _qualitative_position(item, room)
+        sentences.append(f"Add {article} {item.label.lower()} {position}, in a {style} style.")
+
+    if palette and palette.get("preferred_colors") and new_items:
+        colors = ", ".join(palette["preferred_colors"])
+        sentences.append(f"The new item(s) should use a color palette of {colors}.")
+
+    sentences.append(
+        "Keep the result photorealistic and proportionally accurate to a real room, "
+        "not an artistic or abstract illustration."
+    )
+
+    return " ".join(sentences)
+
+
+def build_refinement_prompt(
+    room: RoomModel,
+    all_items: list,
+    previous_catalog_item_ids: set[int],
+    removed_item_labels: list[str],
+    *,
+    style: str,
+    palette: dict | None = None,
+    replaces_by_catalog_id: dict[int, list[str]] | None = None,
+    wall_color: str | None = None,
+) -> str:
+    """Same contract as `build_edit_prompt`, but for a feedback-driven
+    refinement that chains off the PREVIOUS iteration's already-generated
+    image instead of the original photo (decision, 2026-10-28 — a user
+    reported every feedback round produced an unrelated-looking room,
+    because each iteration re-edited the original photo with a brand-new
+    full-scene description instead of building on the last edit).
+
+    Only describes what changed since that previous image — items already
+    in it (`previous_catalog_item_ids`) are left unmentioned entirely, since
+    the model is editing that image directly and has no reason to touch
+    them; mentioning them again would just be another opportunity for the
+    model to redraw (and drift) something that was already fine."""
+    new_items = [
+        item for item in all_items if not item.is_existing and item.catalog_item_id not in previous_catalog_item_ids
+    ]
+    replaces_by_catalog_id = replaces_by_catalog_id or {}
+
+    sentences = [
+        "This is a photo of a room that has already been edited once to add furniture. Do not start over "
+        "or invent a different room — edit this exact image in place. Keep everything in it exactly as it "
+        "is — the same walls, windows, doors, floor, furniture, room dimensions, and camera perspective — "
+        "except for the specific changes below."
+    ]
+    if wall_color:
+        sentences.append(f"Paint the walls {wall_color}, keeping their exact shape, position, and texture.")
+
+    for label in removed_item_labels:
+        sentences.append(f"Remove the {label.lower()} from the photo.")
+
+    for item in new_items:
+        article = _article_for(item.label)
+        replacing = replaces_by_catalog_id.get(item.catalog_item_id)
+        if replacing:
             old = ", ".join(replacing)
             sentences.append(f"Replace the existing {old} with {article} {item.label.lower()}, in a {style} style.")
             continue

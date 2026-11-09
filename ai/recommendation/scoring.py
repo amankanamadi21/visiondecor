@@ -22,16 +22,24 @@ from sqlalchemy.orm import Session
 
 from ai.recommendation.color import color_match_score
 from ai.recommendation.needs import ALL_CATEGORIES_PRIORITY, CATEGORY_KEYWORDS, ROOM_TYPE_CATEGORIES, allocate_budget, categorize_existing
+from ai.recommendation.personalization import affinity_score
 from ai.recommendation.rag import retrieve_principles
 from ai.recommendation.rationale import build_rationale
 from ai.room_analysis.room_model import RoomModel
 from backend.models.catalog import FurnitureCatalogItem
 
-STYLE_WEIGHT = 0.35
-COLOR_WEIGHT = 0.20
-BUDGET_WEIGHT = 0.25
+STYLE_WEIGHT = 0.30
+COLOR_WEIGHT = 0.15
+BUDGET_WEIGHT = 0.20
 SPACE_WEIGHT = 0.20
-assert abs((STYLE_WEIGHT + COLOR_WEIGHT + BUDGET_WEIGHT + SPACE_WEIGHT) - 1.0) < 1e-9
+# Cross-session personalization (2026-10-28) — see
+# ai/recommendation/personalization.py. Deliberately a minority weight: this
+# session's own stated preferences (style/color/budget/space) must still
+# dominate a design's scoring, with affinity only nudging ties toward what
+# this user has actually kept before, never overriding what they just asked
+# for.
+AFFINITY_WEIGHT = 0.15
+assert abs((STYLE_WEIGHT + COLOR_WEIGHT + BUDGET_WEIGHT + SPACE_WEIGHT + AFFINITY_WEIGHT) - 1.0) < 1e-9
 
 MAX_ITEM_SHARE_OF_FREE_AREA = 0.30  # a single new item shouldn't dominate the free floor space
 DEFAULT_FREE_SPACE_RATIO = 0.6  # used only when RoomModel.free_space_ratio is unset
@@ -116,23 +124,27 @@ def _score_candidate(
     principles: list,
     action: str = "add",
     replacing_labels: list[str] | None = None,
+    style_affinity: dict | None = None,
+    category_affinity: dict | None = None,
 ) -> ScoredItem:
     style_match = _style_match_score(candidate.style_tags, preferred_style, detected_style)
     color_match = color_match_score(preferred_colors, candidate.color)
     budget_fit = _budget_fit_score(float(candidate.price), category_budget)
     item_area_cm2 = candidate.width_cm * candidate.depth_cm
     space_fit = _space_fit_score(item_area_cm2, free_area_cm2)
+    affinity = affinity_score(candidate.style_tags, category, style_affinity, category_affinity)
 
     total_score = (
         STYLE_WEIGHT * style_match + COLOR_WEIGHT * color_match
         + BUDGET_WEIGHT * budget_fit + SPACE_WEIGHT * space_fit
+        + AFFINITY_WEIGHT * affinity
     )
 
     rationale = build_rationale(
         item_name=candidate.name, style_match=style_match, color_match=color_match,
         budget_fit=budget_fit, space_fit=space_fit, price=float(candidate.price),
         category_budget=category_budget, currency=currency, preferred_style=preferred_style,
-        principles=principles,
+        principles=principles, affinity=affinity,
     )
     if action == "keep":
         rationale = "Kept per your feedback. " + rationale
@@ -151,6 +163,7 @@ def _score_candidate(
         score_breakdown={
             "style_match": round(style_match, 3), "color_match": round(color_match, 3),
             "budget_fit": round(budget_fit, 3), "space_fit": round(space_fit, 3),
+            "affinity": round(affinity, 3),
             "principle_citations": [p.code for p in principles],
         },
         total_score=total_score, rationale=rationale, category_budget=category_budget, action=action,
@@ -172,6 +185,8 @@ def generate_recommendation(
     drop_lowest_priority_categories: int = 0,
     add_extra_categories: int = 0,
     forced_categories: list[str] | None = None,
+    style_affinity: dict[str, int] | None = None,
+    category_affinity: dict[str, int] | None = None,
 ) -> RecommendationResult:
     """`excluded_catalog_ids`/`forced_keep_ids`/`drop_lowest_priority_categories`/
     `add_extra_categories`/`forced_categories` exist for the D024 feedback
@@ -188,7 +203,13 @@ def generate_recommendation(
     space"): explicitly-requested categories that get recommended as a
     genuinely ADDITIONAL item even if the room already has one in that
     category — a direct request like this is a real, standalone ask, not
-    just a gap to fill, so it's never skipped as "already covered"."""
+    just a gap to fill, so it's never skipped as "already covered".
+
+    `style_affinity`/`category_affinity` (2026-10-28, cross-session
+    personalization): the calling user's historical counts — see
+    ai.recommendation.personalization. Omitted (None) for a user with no
+    history yet; every candidate then scores a neutral 0.5 affinity, so a
+    new user's first design is unaffected by this feature."""
     excluded_catalog_ids = set(excluded_catalog_ids or [])
     forced_keep_ids = list(forced_keep_ids or [])
     forced_categories = list(forced_categories or [])
@@ -257,6 +278,7 @@ def generate_recommendation(
                 preferred_style=preferred_style, detected_style=detected_style,
                 preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
                 principles=principles, action=action, replacing_labels=mismatched.get(category),
+                style_affinity=style_affinity, category_affinity=category_affinity,
             )
             if best is None or scored.total_score > best.total_score:
                 best = scored
@@ -279,6 +301,7 @@ def generate_recommendation(
             room=room, preferred_style=preferred_style, detected_style=detected_style,
             preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
             principles=principles, action="keep",
+            style_affinity=style_affinity, category_affinity=category_affinity,
         )
         existing_same_category = next((i for i in scored_items if i.category == kept_candidate.category), None)
         if existing_same_category is not None:

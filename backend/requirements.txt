@@ -56,3 +56,10 @@ opencv-python-headless==5.0.0.93
 
 # --- Batch 6: detection mAP evaluation only (evaluation/run_detection_study.py) ---
 pycocotools==2.0.11
+
+# --- Design report PDF export (FR-10 extension) — pure-Python, no system
+# packages (no Cairo/Pango/poppler), unlike wkhtmltopdf/WeasyPrint. svglib
+# converts the already-generated floorplan SVG into a ReportLab Drawing so
+# the exact same floor plan renders in the PDF, not a re-implementation. ---
+reportlab==4.4.1
+svglib==1.5.1

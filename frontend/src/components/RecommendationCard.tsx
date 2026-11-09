@@ -1,11 +1,12 @@
 import type { RecommendationItem } from "../api/types";
 
-type ScoreKey = "style_match" | "color_match" | "budget_fit" | "space_fit";
+type ScoreKey = "style_match" | "color_match" | "budget_fit" | "space_fit" | "affinity";
 const SCORE_ITEMS: { key: ScoreKey; label: string }[] = [
   { key: "style_match", label: "Style match" },
   { key: "color_match", label: "Color match" },
   { key: "budget_fit", label: "Budget fit" },
   { key: "space_fit", label: "Space fit" },
+  { key: "affinity", label: "Matches your past picks" },
 ];
 
 export function RecommendationCard({ item }: { item: RecommendationItem }) {

@@ -114,6 +114,119 @@ def test_render_with_fallback_returns_none_when_all_providers_fail(tmp_path):
     assert result is None
 
 
+def test_render_with_fallback_confirms_structure_preserving_for_a_similar_output(tmp_path):
+    """The provider claims editing capability (structure_preserving=True) AND
+    the output is actually close to the input — the claim should survive."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    def encode(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    photo = Image.new("L", (256, 256), color=30)
+    ImageDraw.Draw(photo).rectangle([40, 40, 200, 200], fill=220)
+    photo_bytes = encode(photo)
+    edited_bytes = encode(photo)  # same structure — simulates a faithful edit
+
+    provider = _FakeProvider(image_bytes=edited_bytes)
+    cache = RenderCache(str(tmp_path))
+
+    result = render_with_fallback(photo_bytes, "prompt", [provider], cache)
+
+    assert result.structure_preserving is True
+    assert result.structure_similarity is not None and result.structure_similarity > 0.9
+
+
+def test_render_with_fallback_rejects_the_claim_for_a_dissimilar_output(tmp_path):
+    """The provider CLAIMS editing capability, but what it actually returned
+    looks nothing like the input room — this is exactly the bug a user hit
+    (completely different generated room, UI still said 'preserved by
+    construction'). The claim must be downgraded, not taken on faith."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    def encode(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    photo = Image.new("L", (256, 256), color=30)
+    ImageDraw.Draw(photo).rectangle([40, 40, 200, 200], fill=220)
+    photo_bytes = encode(photo)
+
+    unrelated = Image.new("L", (256, 256), color=255)
+    ImageDraw.Draw(unrelated).ellipse([10, 10, 60, 60], fill=0)
+    unrelated_bytes = encode(unrelated)
+
+    provider = _FakeProvider(image_bytes=unrelated_bytes)
+    cache = RenderCache(str(tmp_path))
+
+    result = render_with_fallback(photo_bytes, "prompt", [provider], cache)
+
+    assert result.structure_preserving is False
+    assert result.structure_similarity is not None  # it WAS checked, just failed
+
+
+def test_render_with_fallback_prefers_a_failed_edit_over_a_non_editing_fallback(tmp_path):
+    """Regression test (2026-10-28) — a real user reported getting a
+    Cloudflare (text-to-image, unrelated-room) result despite having
+    configured OpenAI (genuine editing). Root cause: once OpenAI's edit
+    failed the structure-similarity check, the code fell through to
+    Cloudflare and accepted ITS result unconditionally, discarding OpenAI's
+    real (if imperfect) edit of the user's actual photo for a guaranteed-
+    unrelated one. An editing provider's failed attempt must always beat a
+    non-editing provider's "success", since the latter was never a candidate
+    for actually depicting the user's room at all."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    def encode(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    photo = Image.new("L", (256, 256), color=30)
+    ImageDraw.Draw(photo).rectangle([40, 40, 200, 200], fill=220)
+    photo_bytes = encode(photo)
+
+    unrelated = Image.new("L", (256, 256), color=255)
+    ImageDraw.Draw(unrelated).ellipse([10, 10, 60, 60], fill=0)
+    unrelated_bytes = encode(unrelated)
+
+    class _NonEditingProvider(_FakeProvider):
+        name = "cloudflare-like"
+        structure_preserving = False
+
+    editing_provider = _FakeProvider(image_bytes=unrelated_bytes)  # structure_preserving=True, fails the check
+    non_editing_provider = _NonEditingProvider(image_bytes=b"some-cloudflare-style-image")
+    cache = RenderCache(str(tmp_path))
+
+    result = render_with_fallback(photo_bytes, "prompt", [editing_provider, non_editing_provider], cache)
+
+    assert result.provider_name == editing_provider.name
+    assert result.image_bytes == unrelated_bytes
+    assert result.structure_preserving is False  # honestly reported as failed, but still the edit attempt
+    assert non_editing_provider.call_count == 0  # never even called — the editing attempt already wins
+
+
+def test_render_with_fallback_never_claims_preservation_for_a_non_editing_provider(tmp_path):
+    class _TextToImageProvider(_FakeProvider):
+        structure_preserving = False
+
+    provider = _TextToImageProvider(image_bytes=b"not-even-a-real-image")
+    cache = RenderCache(str(tmp_path))
+
+    result = render_with_fallback(b"photo-bytes", "prompt", [provider], cache)
+
+    assert result.structure_preserving is False
+    assert result.structure_similarity is None  # never attempted editing, so never checked
+
+
 def test_cache_key_differs_by_prompt_and_provider():
     k1 = cache_key(b"photo", "prompt A", "gemini")
     k2 = cache_key(b"photo", "prompt B", "gemini")
