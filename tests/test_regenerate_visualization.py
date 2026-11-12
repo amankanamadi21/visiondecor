@@ -60,32 +60,45 @@ def test_fails_honestly_when_no_recommendation_exists_yet(client, csrf_headers):
     assert job["error_code"] == "recommendation_missing"
 
 
-def test_fails_honestly_when_no_previous_visualization_exists(client, app, csrf_headers):
-    _register_and_login(client, email="noviz@example.com")
-    session_resp = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers())
-    session_id = session_resp.json["session"]["id"]
+def test_a_sample_room_without_an_image_gets_its_first_one_from_the_shipped_photo(client, app, csrf_headers, monkeypatch):
+    """Bug fixed 2026-11-12: a sample room's analysis hangs off a placeholder
+    "FIXTURE:" image record, so it was never rendered (and the page blamed a
+    missing provider), and "try again" refused because no image existed yet.
+    The shipped sample photo is now what gets edited, and a retry with no
+    previous image creates the first one."""
+    from ai.room_analysis.db_adapter import persist_fixture
+    from ai.room_analysis.fixtures import get_fixture
+    from ai.room_analysis.sample_rooms import SAMPLES_DIR
+    import ai.visualization.render_service as render_service
+    from ai.visualization.providers.base import RenderProvider
 
-    db = Session(get_engine())
-    try:
-        recommendation = Recommendation(
-            session_id=session_id, iteration=1, total_cost=1000, budget=2000, within_budget=True
-        )
-        db.add(recommendation)
-        db.flush()
-        db.add(
-            Layout(
-                recommendation_id=recommendation.id, layout_score=0.8, score_breakdown={},
-                constraints_satisfied={}, algorithm="simulated_annealing", iterations=100,
-            )
-        )
-        db.commit()
-    finally:
-        db.close()
+    _register_and_login(client, email="sample@example.com")
+    session_id = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers()).json["session"]["id"]
+    with Session(get_engine()) as db:
+        persist_fixture(db, session_id, get_fixture("bedroom_small_scandinavian"))
+    client.patch(f"/api/sessions/{session_id}", json={"preferred_style": "Scandinavian", "budget": 60000}, headers=csrf_headers())
+    job = _poll_job_to_terminal(client, client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers()).json["job_id"])
+    assert job["status"] == "done", job
+    assert client.get(f"/api/sessions/{session_id}/layout").json["layout"]["visualization"] is None  # no provider in tests
 
+    seen = {}
+    sample_photo = open(f"{SAMPLES_DIR}/bedroom_small_scandinavian.jpg", "rb").read()
+
+    class _Echo(RenderProvider):
+        name = "echo"
+        structure_preserving = True
+
+        def render(self, room_photo_bytes, prompt):
+            seen["photo"], seen["prompt"] = room_photo_bytes, prompt
+            return room_photo_bytes
+
+    monkeypatch.setattr(render_service, "build_default_providers", lambda *a, **k: [_Echo()])
     resp = client.post(f"/api/sessions/{session_id}/visualization/regenerate", headers=csrf_headers())
-    job = _poll_job_to_terminal(client, resp.json["job_id"])
-    assert job["status"] == "failed"
-    assert job["error_code"] == "visualization_missing"
+    job = _poll_job_to_terminal(client, resp.json["job_id"], timeout_s=120)
+    assert job["status"] == "done", job
+    assert seen["photo"] == sample_photo
+    assert "Scandinavian" in seen["prompt"] and "Add" in seen["prompt"]
+    assert client.get(f"/api/sessions/{session_id}/layout").json["layout"]["visualization"] is not None
 
 
 def test_fails_honestly_when_no_render_provider_is_configured(client, app, monkeypatch, csrf_headers, tmp_path):

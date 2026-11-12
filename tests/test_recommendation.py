@@ -218,3 +218,86 @@ def test_affinity_history_changes_the_score_for_a_matching_category(app):
     assert personalized_bed_item.score_breakdown["affinity"] == 1.0
     assert personalized_bed_item.total_score > bed_item.total_score
     assert "favored across your past designs" in personalized_bed_item.rationale
+
+
+# --- upfront room-customization: user_keep_categories/user_replace_categories (2026-11-09) ---
+
+
+def test_user_replace_categories_flags_a_category_even_when_style_matches(app):
+    # Companion to test_matching_style_never_flags_a_replacement: a matching
+    # style would normally never replace anything, but the user can still
+    # explicitly ask for a new item in a specific category upfront.
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style=fixture.style.predicted_style, preferred_colors=["white"], budget=100000,
+            user_replace_categories=["cabinet"],
+        )
+    cabinet_items = [i for i in result.items if i.category == "cabinet"]
+    assert len(cabinet_items) == 1
+    assert cabinet_items[0].action == "replace"
+    assert "Old Wardrobe" in result.replaced_existing_labels
+
+
+def test_user_keep_categories_overrides_a_style_mismatch_replacement(app):
+    # Companion to test_style_mismatch_flags_existing_category_for_replacement:
+    # a style mismatch would normally flag "cabinet" for replacement, but the
+    # user can explicitly say "keep my wardrobe anyway".
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Industrial", preferred_colors=["black metal"], budget=100000,
+            user_keep_categories=["cabinet"],
+        )
+    assert not any(i.category == "cabinet" for i in result.items)
+    assert result.replaced_existing_labels == []
+
+
+def test_user_keep_categories_suppresses_an_uncovered_needed_category(app):
+    """Regression test (2026-11-09) — a REAL photo upload never puts a
+    detected item into room.existing_furniture unless its geometry was
+    separately confirmed (no depth info otherwise), so the category sits in
+    `needed`, not `covered`/`mismatched`. A "keep it" choice that only
+    touched `mismatched` had no effect at all in this exact shape: the
+    category still silently got a brand-new item recommended regardless of
+    the user's choice. This is the shape of a real uploaded photo with
+    unconfirmed detections — room.existing_furniture is empty."""
+    room = RoomModel(room_type="office", width_cm=400, length_cm=500, existing_furniture=[])
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=room, detected_style="Modern", preferred_style="Modern",
+            preferred_colors=["white"], budget=100000, user_keep_categories=["chair"],
+        )
+    assert not any(i.category == "chair" for i in result.items)
+    # Other needed categories for "office" are unaffected by the keep choice.
+    assert any(i.category == "table" for i in result.items)
+
+
+def test_user_replace_categories_still_adds_an_uncovered_category_honestly(app):
+    """Companion to the keep test above — for an uncovered category,
+    "replace" and the default both correctly recommend a new item (there's
+    nothing concrete to claim is being "replaced" when nothing was ever
+    modeled as existing furniture, so action stays "add", not "replace" —
+    the honest label for what's actually happening)."""
+    room = RoomModel(room_type="office", width_cm=400, length_cm=500, existing_furniture=[])
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=room, detected_style="Modern", preferred_style="Modern",
+            preferred_colors=["white"], budget=100000, user_replace_categories=["chair"],
+        )
+    chair_items = [i for i in result.items if i.category == "chair"]
+    assert len(chair_items) == 1
+    assert chair_items[0].action == "add"
+
+
+def test_keep_wins_when_a_category_is_in_both_lists(app):
+    fixture = FIXTURES["bedroom_small_scandinavian"]
+    with _db(app) as db:
+        result = generate_recommendation(
+            db, room=fixture.room, detected_style=fixture.style.predicted_style,
+            preferred_style="Industrial", preferred_colors=["black metal"], budget=100000,
+            user_keep_categories=["cabinet"], user_replace_categories=["cabinet"],
+        )
+    assert not any(i.category == "cabinet" for i in result.items)

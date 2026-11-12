@@ -130,7 +130,9 @@ def build_edit_prompt(
 
     sentences.append(
         "Keep the result photorealistic and proportionally accurate to a real room, "
-        "not an artistic or abstract illustration."
+        "not an artistic or abstract illustration. Match this photo's existing light direction, "
+        "shadows, colour temperature, lens and grain, so every new piece looks photographed in "
+        "this room rather than rendered."
     )
 
     return " ".join(sentences)
@@ -193,7 +195,9 @@ def build_refinement_prompt(
 
     sentences.append(
         "Keep the result photorealistic and proportionally accurate to a real room, "
-        "not an artistic or abstract illustration."
+        "not an artistic or abstract illustration. Match this photo's existing light direction, "
+        "shadows, colour temperature, lens and grain, so every new piece looks photographed in "
+        "this room rather than rendered."
     )
 
     return " ".join(sentences)

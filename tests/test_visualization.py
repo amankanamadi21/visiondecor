@@ -301,3 +301,54 @@ def test_visualization_image_endpoint_serves_a_relative_path_correctly(app, clie
     finally:
         os.remove(os.path.abspath(relative_image_path))
         os.rmdir(abs_dir)
+
+
+def test_masked_render_restores_the_photo_where_it_agrees_and_never_cuts_new_furniture(tmp_path):
+    """2026-11-11: the photo's own pixels come back where the model's frame
+    still matches it, and nothing the model drew is overlaid by the original
+    (found live: a new sofa's back, taller than the mask, was covered by the
+    original stairs and came out ghosted)."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    def encode(img):
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    original = Image.effect_noise((400, 300), 10).convert("RGB")  # a textured real wall
+    generated = Image.new("RGB", (400, 300), (128, 128, 128))  # the model's smoother redraw
+    ImageDraw.Draw(generated).rectangle([0, 200, 400, 300], fill=(240, 20, 20))  # new floor
+    ImageDraw.Draw(generated).rectangle([20, 120, 140, 300], fill=(240, 20, 20))  # sofa back rising above the mask
+    generated = generated.resize((1024, 1024))  # a different size, as the API returns
+    mask = Image.new("L", (400, 300), 0)
+    mask.paste(255, (0, 200, 400, 300))
+
+    provider = _FakeProvider(image_bytes=encode(generated))
+    result = render_with_fallback(encode(original), "prompt", [provider], RenderCache(str(tmp_path)), edit_mask=mask)
+
+    out = Image.open(io.BytesIO(result.image_bytes)).convert("RGB")
+    assert result.masked and out.size == (400, 300)
+    assert out.getpixel((200, 280))[0] > 200  # repainted floor
+    assert out.getpixel((80, 130))[0] > 200  # sofa back above the mask: kept, not overlaid
+    wall = lambda im: [im.getpixel((x, 40))[0] for x in range(250, 390)]
+    assert sum(abs(a - b) for a, b in zip(wall(out), wall(original))) < sum(abs(a - 128) for a in wall(out)) / 2
+
+
+def test_non_editing_providers_are_never_composited(tmp_path):
+    import io
+
+    from PIL import Image
+
+    class _TextToImage(_FakeProvider):
+        name = "t2i"
+        structure_preserving = False
+
+    other_room = Image.new("RGB", (300, 300), (10, 200, 10))
+    buf = io.BytesIO()
+    other_room.save(buf, format="PNG")
+    mask = Image.new("L", (300, 300), 255)
+    provider = _TextToImage(image_bytes=buf.getvalue())
+    result = render_with_fallback(b"photo-bytes", "prompt", [provider], RenderCache(str(tmp_path)), edit_mask=mask)
+    assert result.image_bytes == buf.getvalue()  # a different room is shown as-is, never a collage

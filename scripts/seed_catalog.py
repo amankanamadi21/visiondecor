@@ -33,8 +33,14 @@ numbers in this file.
 
 Usage:
     source .venv/bin/activate
-    python scripts/seed_catalog.py            # adds rows, skips if already seeded
+    python scripts/seed_catalog.py            # adds every row whose product_url isn't in the DB yet
     python scripts/seed_catalog.py --reset     # wipes and reseeds the catalog
+
+2026-11-12: the catalog grew from 30 to more products (CATALOG_ADDITIONS
+below, same research rules: real, currently-listed products, every value
+read from a live retailer page). Seeding is now additive by product_url, so
+an existing database gains the new rows without --reset, which would orphan
+designs that reference today's rows.
 """
 from __future__ import annotations
 
@@ -154,6 +160,74 @@ CATALOG_SEED = [
 ]
 
 
+VERIFIED_2026_11 = date(2026, 11, 12)
+
+# 2026-11-12 additions — same tuple format and research rules as CATALOG_SEED:
+# 38 real products (IKEA India, Urban Ladder, Homesake, Obeetee, Life n Colors),
+# each product page re-fetched and its price matched on 2026-11-12, and each
+# image URL confirmed to load. Urban Ladder prices are its current sale price.
+CATALOG_ADDITIONS = [
+    # --- Sofas ---
+    ("KLIPPAN 2-seat sofa", "sofa", ["Minimalist", "Scandinavian"], "Vissle green", 24990, "INR", 180, 88, 66, "https://www.ikea.com/in/en/images/products/klippan-2-seat-sofa-vissle-green__1577876_pe1033622_s5.jpg", "https://www.ikea.com/in/en/p/klippan-2-seat-sofa-vissle-green-s59561664/"),
+    ("Nolan 3 Seater Leatherette Sofa (Tan)", "sofa", ["Industrial", "Modern"], "Tan", 34999, "INR", 216, 87, 90, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/Lzs1uG_2-Yu-b.png", "https://www.urbanladder.com/product/nolan-sofa-tan-leatherette-7520572"),
+    ("Vetra 3 Seater Leather Sofa In Olive Colour", "sofa", ["Modern", "Minimalist"], "Olive", 94999, "INR", 232, 94, 88, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/uCtAB2Irm4-a.jpg", "https://www.urbanladder.com/product/vetra-3-seater-leather-sofa-in-olive-9227440"),
+    ("Scandinavian Mira Three Seater Sofa Beige Matte Finish", "sofa", ["Scandinavian", "Minimalist"], "Beige", 163875, "INR", 226, 86, 78, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/ny9smjPKTH-1.jpg", "https://www.urbanladder.com/product/scandinavian-mira-three-seater-sofa-beige-matte-finish-10241433"),
+    ("Leeroy 3 Seater Leather Recliner Sofa in Oyster White", "sofa", ["Modern", "Contemporary"], "Oyster White", 219999, "INR", 264, 95, 102, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/VE1NsOrGuvg-1.jpg", "https://www.urbanladder.com/product/leeroy-3-seater-leather-recliner-sofa-in-oyster-white-8144333"),
+    # --- Beds ---
+    ("GRIMSBU Bed Frame", "bed", ["Industrial", "Minimalist"], "Grey", 5990, "INR", 142, 202, 55, "https://www.ikea.com/in/en/images/products/grimsbu-bed-frame-grey__0749249_pe747240_s5.jpg", "https://www.ikea.com/in/en/p/grimsbu-bed-frame-grey-60458755/"),
+    # NOTE: retailer title says "Upholstered" but its spec table says "Without Upholstery"; title kept verbatim.
+    ("Dynasty Solid Wood King Size Upholstered Bed Without Storage (Provincial Teak Finish)", "bed", ["Traditional"], "Provincial Teak", 34492, "INR", 188, 206, 163, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/PwwQ--91--a.png", "https://www.urbanladder.com/product/dynasty-solid-wood-non-storage-king-bed-in-provincial-teak-finish-9253610"),
+    # NOTE: IKEA lists no overall height; 120 cm is its stated headboard height (the tallest point).
+    ("IDANÄS Upholstered Ottoman Bed", "bed", ["Scandinavian", "Modern"], "Naggen beige", 55990, "INR", 190, 224, 120, "https://www.ikea.com/in/en/images/products/idanaes-upholstered-ottoman-bed-naggen-beige__1322777_pe942237_s5.jpg", "https://www.ikea.com/in/en/p/idanaes-upholstered-ottoman-bed-naggen-beige-30588089/"),
+    ("Fiji Wingback Cane and Solid Wood Queen Size Hydraulic-Storage Bed in Nappa Tan Leatherette", "bed", ["Traditional", "Contemporary"], "Nappa Tan", 84999, "INR", 165, 209, 120, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/RoabzeDE4K-a.jpg", "https://www.urbanladder.com/product/fiji-wingback-cane-and-solid-wood-queen-size-hydraulic-storage-bed-in-nappa-tan-leatherette-10358611"),
+    # --- Chairs ---
+    ("GÄVLE Easy Chair", "chair", ["Scandinavian", "Minimalist"], "Diseröd red", 2990, "INR", 54, 68, 70, "https://www.ikea.com/in/en/images/products/gaevle-easy-chair-diseroed-red__1323639_pe942787_s5.jpg", "https://www.ikea.com/in/en/p/gaevle-easy-chair-diseroed-red-10588844/"),
+    ("POÄNG Armchair", "chair", ["Scandinavian", "Modern"], "Birch veneer / Vissle deep green", 13990, "INR", 68, 82, 100, "https://www.ikea.com/in/en/images/products/poaeng-armchair-birch-veneer-vissle-deep-green__1507263_pe1009205_s5.jpg", "https://www.ikea.com/in/en/p/poaeng-armchair-birch-veneer-vissle-deep-green-s19625328/"),
+    ("Scandinavian Lucian Lounge Chair Green Black Finish", "chair", ["Scandinavian", "Minimalist"], "Green", 38095, "INR", 74, 73, 83, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/c7C6haIOCS-1.jpg", "https://www.urbanladder.com/product/scandinavian-lucian-lounge-chair-green-black-finish-10241408"),
+    # --- Tables ---
+    ("LACK Side Table", "table", ["Minimalist", "Scandinavian"], "White", 999, "INR", 35, 35, 35, "https://www.ikea.com/in/en/images/products/lack-side-table-white__1057250_pe848800_s5.jpg", "https://www.ikea.com/in/en/p/lack-side-table-white-10514792/"),
+    ("Dyson Abstract Metal Coffee Table", "table", ["Industrial", "Modern"], "Brown (Teak finish)", 6999, "INR", 75, 75, 40, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/C-J8dKsnLj-1.jpg", "https://www.urbanladder.com/product/dyson-abstract-metal-coffee-table-in-teak-finish-7518967-9420695"),
+    ("STOCKHOLM 2025 Coffee Table", "table", ["Scandinavian", "Contemporary"], "Oak veneer / Glass", 19990, "INR", 97, 97, 38, "https://www.ikea.com/in/en/images/products/stockholm-2025-coffee-table-oak-veneer-glass__1362696_pe955296_s5.jpg", "https://www.ikea.com/in/en/p/stockholm-2025-coffee-table-oak-veneer-glass-00586553/"),
+    ("MÖRBYLÅNGA Dining Table", "table", ["Scandinavian", "Modern"], "Oak veneer brown stained", 49990, "INR", 140, 85, 75, "https://www.ikea.com/in/en/images/products/moerbylanga-table-oak-veneer-brown-stained__0737108_pe740890_s5.jpg", "https://www.ikea.com/in/en/p/moerbylanga-table-oak-veneer-brown-stained-70386249/"),
+    # --- Cabinets ---
+    ("BAGGEBO TV Bench", "cabinet", ["Industrial", "Minimalist"], "Metal / White", 1790, "INR", 90, 35, 40, "https://www.ikea.com/in/en/images/products/baggebo-tv-bench-metal-white__1023961_pe833372_s5.jpg", "https://www.ikea.com/in/en/p/baggebo-tv-bench-metal-white-50483878/"),
+    ("FABRIKÖR Glass-Door Cabinet", "cabinet", ["Industrial", "Contemporary"], "Black-blue", 16990, "INR", 81, 42, 113, "https://www.ikea.com/in/en/images/products/fabrikoer-glass-door-cabinet-black-blue__0644200_pe702481_s5.jpg", "https://www.ikea.com/in/en/p/fabrikoer-glass-door-cabinet-black-blue-80363172/"),
+    ("Saar Teak Wood Bar Cabinet", "cabinet", ["Traditional"], "Brown (Espresso finish)", 39999, "INR", 95, 45, 110, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/4us1LkvTy-a.jpg", "https://www.urbanladder.com/product/saar-teak-wood-bar-cabinet-in-expresso-teak-finish-9994090"),
+    ("PAX / MEHAMN Wardrobe with Sliding Doors", "cabinet", ["Modern", "Contemporary"], "Dark grey black / Walnut", 95500, "INR", 200, 66, 236.4, "https://www.ikea.com/in/en/images/products/pax-mehamn-wardrobe-with-sliding-doors-dark-grey-black-double-sided-walnut__1486718_pe1002544_s5.jpg", "https://www.ikea.com/in/en/p/pax-mehamn-wardrobe-with-sliding-doors-dark-grey-black-double-sided-walnut-s39630588/"),
+    # --- Shelves ---
+    ("SVENSHULT Wall Shelf", "shelf", ["Minimalist", "Industrial"], "Grey-green", 999, "INR", 60, 20, 35, "https://www.ikea.com/in/en/images/products/svenshult-wall-shelf-grey-green__1242876_pe920450_s5.jpg", "https://www.ikea.com/in/en/p/svenshult-wall-shelf-grey-green-70557260/"),
+    ("Austen Solid Wood Bookshelf", "shelf", ["Traditional"], "Amber Walnut", 9999, "INR", 50.8, 27.94, 180, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/ca4AAoaMc-Austen-Bookshelf-Display-Unit-45-Book-Capacity-Finish-Amber-Walnut.jpeg", "https://www.urbanladder.com/product/austen-bookshelf-display-unit-45-book-capacity-finish-amber-walnut-8503645"),
+    ("BILLY / OXBERG Bookcase Combination with Glass Doors", "shelf", ["Scandinavian", "Traditional"], "Brown walnut effect", 33970, "INR", 160, 30, 202, "https://www.ikea.com/in/en/images/products/billy-oxberg-bookcase-combination-w-glass-doors-brown-walnut-effect__1602204_pe1043296_s5.jpg", "https://www.ikea.com/in/en/p/billy-oxberg-bookcase-combination-w-glass-doors-brown-walnut-effect-s79483769/"),
+    ("Malabar Solid Wood Bookshelf", "shelf", ["Contemporary", "Industrial"], "Amber Walnut", 34999, "INR", 89, 45.5, 190, "https://cdn.swadeshonline.com/v2/patient-paper-41f385/swad-p/wrkr/products/pictures/item/free/original/ubcOWmIvP-a.jpg", "https://www.urbanladder.com/product/malabar-bookshelf-display-cabinet-55-book-capacity-amber-walnut-metal-channel-8602675"),
+    # --- Lighting ---
+    # NOTE: H is IKEA's stated minimum hanging height (no body height listed); a pendant's footprint is what layout uses.
+    ("STOCKHOLM 2025 Pendant Lamp, Glass/Brass-plated 54 cm", "lighting", ["Contemporary"], "Clear glass / Brass", 16990, "INR", 54, 54, 50, "https://www.ikea.com/in/en/images/products/stockholm-2025-pendant-lamp-glass-brass-plated__1285162_pe933235_s5.jpg", "https://www.ikea.com/in/en/p/stockholm-2025-pendant-lamp-glass-brass-plated-10585954/"),
+    # NOTE: converted from inches (15 x 12.6 in); depth = width because the retailer calls it round.
+    ("Modern Black Gold Crystal Chandelier 5 Lights 3-Tier", "lighting", ["Traditional", "Contemporary"], "Black / Gold", 9250, "INR", 38.1, 38.1, 32.0, "https://cdn.shopify.com/s/files/1/0561/8188/3013/files/IH0E358_theme.jpg?v=1747737811", "https://www.homesake.in/products/modern-black-gold-crystal-chandelier-5-lights-15-7-in-ceiling-pendant-light-fixtuers-round-3-tiers-chandelier"),
+    ("Royal Carving Antique White Wooden Floor Lamp with Beige Fabric Shade", "lighting", ["Traditional"], "Antique White / Beige", 3399, "INR", 33, 33, 140, "https://cdn.shopify.com/s/files/1/0561/8188/3013/files/61Riaz4gK6L.jpg?v=1778574964", "https://www.homesake.in/products/royal-carving-antique-white-finish-wooden-floor-lamp"),
+    ("STRANDAD Table Lamp, Rice Paper Shade", "lighting", ["Scandinavian", "Minimalist"], "White / Black", 799, "INR", 15, 15, 29, "https://www.ikea.com/in/en/images/products/strandad-table-lamp-white-black__1403320_pe969303_s5.jpg", "https://www.ikea.com/in/en/p/strandad-table-lamp-white-black-20594849/"),
+    # --- Rugs (length x width x thickness) ---
+    # ESTIMATED: 1.5 cm pile thickness (Obeetee states none). Price is the 8 x 5 ft variant in the URL.
+    ("Tsetang Hand Knotted Woollen and Viscose Rug (8 x 5 ft)", "rug", ["Contemporary", "Industrial"], "Grey", 92400, "INR", 244, 152, 1.5, "https://cdn.shopify.com/s/files/1/0587/0741/1096/files/1_ed9285ec-54cc-4193-89a6-1ec99c361861.jpg?v=1784530818", "https://www.obeetee.in/products/tsetang-hand-knotted-woollen-and-viscose-rug?variant=48450477523166"),
+    # ESTIMATED: 1.5 cm pile thickness. Price is the 8 x 5 ft variant in the URL.
+    ("Dhunsar Hand Tufted Woollen Rug (8 x 5 ft)", "rug", ["Contemporary", "Modern"], "Beige", 33600, "INR", 244, 152, 1.5, "https://cdn.shopify.com/s/files/1/0587/0741/1096/files/Layer4_b8a34673-009c-4c09-b80c-f21a43b4ff81.jpg?v=1782376204", "https://www.obeetee.in/products/dhunsar-hand-tufted-woollen-rug?variant=48403293733086"),
+    # ESTIMATED: 1 cm thickness (IKEA states none).
+    ("VÄNDPLATS Rug, Low Pile, Dotted", "rug", ["Modern", "Scandinavian"], "White / Black dotted", 5290, "INR", 195, 133, 1, "https://www.ikea.com/in/en/images/products/vaendplats-rug-low-pile-white-black-dotted__1370843_pe958911_s5.jpg", "https://www.ikea.com/in/en/p/vaendplats-rug-low-pile-white-black-dotted-40600948/"),
+    ("TIPHEDE Rug, Flatwoven Cotton", "rug", ["Modern", "Minimalist"], "Natural / Black", 899, "INR", 180, 120, 0.2, "https://www.ikea.com/in/en/images/products/tiphede-rug-flatwoven-natural-black__0772066_pe755879_s5.jpg", "https://www.ikea.com/in/en/p/tiphede-rug-flatwoven-natural-black-00456759/"),
+    # --- Curtains (panel width x 1 cm ESTIMATED fabric depth x length) ---
+    # Sold as a single panel; price is the 8 ft (244 cm) variant in the URL.
+    ("Areca Sheer Embroidered Curtain (single panel, 8 ft)", "curtain", ["Contemporary", "Traditional"], "Oatmeal with Espresso Brown embroidery", 9600, "INR", 122, 1, 244, "https://cdn.shopify.com/s/files/1/0779/4887/9170/files/areca-curtain-rod-pocket-header-star-stitch-detail.webp?v=1793626031", "https://lifencolors.in/products/areca-readymade-curtain?variant=67993343623490"),
+    ("SANELA Cotton Velvet Curtains (1 Pair)", "curtain", ["Modern", "Contemporary"], "Dark Brown", 4490, "INR", 140, 1, 250, "https://www.ikea.com/in/en/images/products/sanela-curtains-1-pair-dark-brown-with-heading-tape__1478265_pe999479_s5.jpg", "https://www.ikea.com/in/en/p/sanela-curtains-1-pair-dark-brown-with-heading-tape-80632103/"),
+    ("SILVERLÖNN Sheer Curtains (1 Pair)", "curtain", ["Scandinavian", "Minimalist"], "White", 1490, "INR", 145, 1, 250, "https://www.ikea.com/in/en/images/products/silverloenn-sheer-curtains-1-pair-white-with-heading-tape__0913763_pe783726_s5.jpg", "https://www.ikea.com/in/en/p/silverloenn-sheer-curtains-1-pair-white-with-heading-tape-40491039/"),
+    # --- Decor ---
+    ("HOVET Full-Length Mirror, Aluminium Frame", "decor", ["Minimalist", "Modern"], "Black", 11990, "INR", 78, 6, 196, "https://www.ikea.com/in/en/images/products/hovet-mirror-black__1100259_pe866096_s5.jpg", "https://www.ikea.com/in/en/p/hovet-mirror-black-50515916/"),
+    ("KUTTERSMYCKE Wall Clock 46 cm", "decor", ["Industrial", "Traditional"], "Black / Gold", 3490, "INR", 46, 6.5, 46, "https://www.ikea.com/in/en/images/products/kuttersmycke-wall-clock-black__1061216_pe850323_s5.jpg", "https://www.ikea.com/in/en/p/kuttersmycke-wall-clock-black-60520516/"),
+    ("VILJESTARK Vase, Clear Glass 17 cm", "decor", ["Minimalist", "Scandinavian"], "Clear glass", 99, "INR", 9.5, 9.5, 17, "https://www.ikea.com/in/en/images/products/viljestark-vase-clear-glass__0640433_pe699813_s5.jpg", "https://www.ikea.com/in/en/p/viljestark-vase-clear-glass-80338578/"),
+]
+
+CATALOG_BATCHES = [(VERIFIED, CATALOG_SEED), (VERIFIED_2026_11, CATALOG_ADDITIONS)]
+
+
 def seed(reset: bool) -> None:
     config = get_config()
     engine = init_engine(config.DATABASE_URL)
@@ -163,34 +237,27 @@ def seed(reset: bool) -> None:
             db.commit()
             print(f"Deleted {deleted} existing catalog rows.")
 
-        existing_count = db.query(FurnitureCatalogItem).count()
-        if existing_count > 0 and not reset:
-            print(f"Catalog already has {existing_count} rows — skipping (use --reset to reseed).")
-            return
-
-        for (name, category, styles, color, price, currency, w, d, h, image_url, product_url) in CATALOG_SEED:
-            db.add(
-                FurnitureCatalogItem(
-                    name=name,
-                    category=category,
-                    style_tags=styles,
-                    color=color,
-                    price=price,
-                    currency=currency,
-                    width_cm=w,
-                    depth_cm=d,
-                    height_cm=h,
-                    image_url=image_url,
-                    product_url=product_url,
-                    price_verified_at=VERIFIED,
-                    # data_source defaults to 'REAL' at the model level — not set here.
+        known = {url for (url,) in db.query(FurnitureCatalogItem.product_url)}
+        added = 0
+        for verified, rows in CATALOG_BATCHES:
+            for (name, category, styles, color, price, currency, w, d, h, image_url, product_url) in rows:
+                if product_url in known:
+                    continue
+                known.add(product_url)
+                added += 1
+                db.add(
+                    FurnitureCatalogItem(
+                        name=name, category=category, style_tags=styles, color=color, price=price,
+                        currency=currency, width_cm=w, depth_cm=d, height_cm=h, image_url=image_url,
+                        product_url=product_url, price_verified_at=verified,
+                        # data_source defaults to 'REAL' at the model level — not set here.
+                    )
                 )
-            )
         db.commit()
 
         total = db.query(FurnitureCatalogItem).count()
         real_count = db.query(FurnitureCatalogItem).filter_by(data_source="REAL").count()
-        print(f"Seeded {len(CATALOG_SEED)} rows. Catalog total: {total}. data_source='REAL' rows: {real_count}.")
+        print(f"Added {added} rows. Catalog total: {total}. data_source='REAL' rows: {real_count}.")
         assert total == real_count, "Every catalog row must be stamped data_source='REAL' — invariant violated."
 
 

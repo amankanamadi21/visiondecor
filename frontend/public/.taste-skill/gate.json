@@ -1,0 +1,345 @@
+{
+ "start": "2026-11-09T09:51:23.821Z",
+ "round": 3,
+ "idle": 0,
+ "errors": 0,
+ "status": "open",
+ "history": [
+  {
+   "at": "2026-11-10T13:01:46.327Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 13,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-11-10T13:04:07.291Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 12,
+   "round": 2,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-11-10T13:08:03.749Z",
+   "mode": "manual",
+   "status": "open",
+   "fails": 1,
+   "round": 3,
+   "reused": false,
+   "stopHookActive": false
+  }
+ ],
+ "max": 3,
+ "marker": {
+  "page": "landing.html",
+  "url": null,
+  "root": null,
+  "kind": "software",
+  "category": "AI interior design recommendation and layout optimization",
+  "primary": "Try VisionDecor",
+  "rounds": 3,
+  "start": "2026-11-09T09:51:23.821Z",
+  "by": "gate.mjs --start"
+ },
+ "manual": true,
+ "roundKey": "1b05cb5a8b6a8353:da39a3ee",
+ "roundFree": false,
+ "idleFree": false,
+ "blockKey": null,
+ "fp": "1b05cb5a8b6a8353",
+ "page": "landing.html",
+ "found": {
+  "fails": [
+   {
+    "check": "off-viewport",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle",
+    "msg": "at 320px wide it runs 10px past the screen's right edge (cut there: the page clips what runs past it)",
+    "fix": "keep it inside the screen at this width: let it shrink, wrap or stack",
+    "widths": [
+     320
+    ],
+    "from": "consistency",
+    "ids": [
+     "off-viewport"
+    ],
+    "wheres": [
+     "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle"
+    ]
+   }
+  ],
+  "warns": [
+   {
+    "check": "nav",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > a.nav__logo \"V VisionDecor\"",
+    "msg": "the nav is lopsided: its first item starts 6px inside the content's edge (80px), while its last ends on the other edge",
+    "fix": "start the nav's first item and end its last on the content's two edges",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "div.grid > div.frame.frame--split > div.ui.vd-det > p.vd-note.vd-note--warn \"The detected bowl appears to overlap the\"",
+    "msg": "cut 4px at the bottom by the overflow of section#detection > div.wrap > div.grid > div.frame.frame--split: a fragment run out through its panel's edge",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "no-visual",
+    "where": "section#detection \"Reads your room from one photo\"",
+    "msg": "pictures, effects and mocks cover 17% of this section; a feature section needs a visual (about 25% or more)",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-headings",
+    "where": "div.grid.grid--top > div.faq.span-6 > div.faq__item:nth-of-type(3) > h3 \"Does detection need a GPU?\"",
+    "msg": "\"Does detection need a GPU?\" names no product, part, place or section (the one brand line a page may have)",
+    "fix": "name the thing in every heading: the product, a part, the place or a section noun",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-actions",
+    "where": "(the page)",
+    "msg": "the main action \"Try VisionDecor\" does not read word for word the same in the nav or hero and the closing section",
+    "fix": "few actions, one wording: at most 2 in the hero, the main action word for word in nav, hero and close",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "text-contrast",
+    "where": "div.ui-win__main > ul.ui-win__rows > li.ui-win__row:nth-of-type(5) > span.ui-avatar \"BR\"",
+    "msg": "12 lines of text in drawn mocks read under 4.5:1 (6 colour pairs), the worst \"BR\" in #aa7875 on #524340 at 2.53:1",
+    "fix": "lift the mocks' muted text (labels, meta, initials) to 4.5:1 on their own panel, or set it larger",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "busy-ground",
+    "where": "div.grid.grid--top > div.faq.span-6 > div.faq__item:nth-of-type(1) > h3 \"Is the layout exact?\"",
+    "msg": "text over a detailed part of a picture (its ground changes by 1.8 L* from one pixel to the next under the words) (and 9 more like it: \"Positions are computed, \", \"Do I need my own photo?\", \"No. Nine built-in rooms \", \"Does detection need a GP\", ...)",
+    "fix": "move the text to a calm part of the picture, or put it on a panel",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#faq / footer#contact",
+    "msg": "293px between these sections, +52% against the median 193px of gaps at a change of ground",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "div.wrap > div.grid.grid--top > div.span-5.stack-4 > a.link \"Email the team\"",
+    "msg": "\"Email the team\" goes to #contact, in the footer",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.nav__link \"Sign in\"",
+    "msg": "\"Sign in\" goes to /login, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "links",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"Start a design\"",
+    "msg": "\"Start a design\" goes to /register, which does not exist here",
+    "fix": "point every link at a real section, page or file",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-labels",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > a.nav__logo \"V VisionDecor\"",
+    "msg": "\"V VisionDecor\" opens a section headed \"AI interior design for your real room\"",
+    "fix": "name each nav link after the heading of the section it opens",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-labels",
+    "where": "div.wrap.nav__bar > nav.nav__links > div.nav__item:nth-of-type(1) > a.nav__link \"Product\"",
+    "msg": "\"Product\" opens a section headed \"A recommendation, item by item\"",
+    "fix": "name each nav link after the heading of the section it opens",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-labels",
+    "where": "div.wrap.nav__bar > nav.nav__links > div.nav__item:nth-of-type(2) > a.nav__link \"Detection\"",
+    "msg": "\"Detection\" opens a section headed \"Reads your room from one photo\"",
+    "fix": "name each nav link after the heading of the section it opens",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "label-centre",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"Start a design\"",
+    "msg": "its label sits 18px off-centre (25px of room at the left, 43px at the right)",
+    "fix": "centre the label in its button, or fill the empty side with an icon",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fade-cut",
+    "where": "div.ui-win__main > ul.ui-win__rows > li.ui-win__row:nth-of-type(9) > span.ui-avatar \"OT\"",
+    "msg": "3 lines of div.ui.ui-panel fade out under its edge (\"OT\", \"Contemporary · 97% fre\", \"Analysing\"): drawn at a fraction of #a97b68 on #51433b, half-erased",
+    "fix": "fit the mock's rows inside its panel (fewer rows, a taller panel), or end the fade below the last whole row: no row half-erased",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-length",
+    "where": "section#faq \"Questions\"",
+    "msg": "1 section over 90 words a screen outside the UI mocks (\"Questions\" 132); 60 words a screen across the page (358 words in 6 screens): a tech page says it in about 80 or fewer",
+    "fix": "cut every section to its heading, one line and the product UI: the UI says the rest; no second paragraph, no list of feature sentences",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-current",
+    "where": "header.nav.nav--centre",
+    "msg": "the nav stays on screen with 4 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)",
+    "fix": "mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "loop-cycle",
+    "where": "section#product > div.wrap > div.ui.app > div.app__pane.app__pane--list",
+    "msg": "a fragment loop of 0.8 s: under the 2.5-4 s cycle, it reads as blinking",
+    "fix": "set the loop's cycle to 2.5-4 s (--m-cycle) with every keyframe on it, repeating",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "action-repeat",
+    "where": "header.nav.nav--centre > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary:nth-of-type(2) \"start a design\"",
+    "msg": "\"start a design\" shows 2 times on the first screen at 1440px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cta",
+    "where": "section#steps \"From photo to layout in 3 steps\"",
+    "msg": "a section over 1.5 screens long with no link or button in it",
+    "fix": "add the action: a button in the hero, one on every priced item, one in the closing section",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "busy-ground",
+    "where": "div.wrap > div.grid.grid--top > div.span-5.stack-4 > p \"What is measured, what is estimated, and\"",
+    "msg": "text over a detailed part of a picture (its ground changes by 1.6 L* from one pixel to the next under the words) (and 10 more like it: \"Is the layout exact?\", \"Positions are computed, \", \"Do I need my own photo?\", \"No. Nine built-in rooms \", ...)",
+    "fix": "move the text to a calm part of the picture, or put it on a panel",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#product / section#detection",
+    "msg": "195px between these sections, +37% against the median 142px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "fold-cut",
+    "where": "div.hero-text.grid > div.hero__media.span-6 > div.ly-float.ly-float--tr > div.ly-float__title \"All 5 placement checks passed\"",
+    "msg": "a line of the hero text is sliced by the bottom of the first screen",
+    "fix": "size the hero so the heading ends above the fold, or starts below it",
+    "widths": [
+     320
+    ],
+    "from": "consistency"
+   }
+  ],
+  "crashed": [],
+  "seconds": {
+   "consistency": 96,
+   "layout": 4
+  }
+ },
+ "open": [
+  {
+   "check": "off-viewport",
+   "where": "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle",
+   "msg": "at 320px wide it runs 10px past the screen's right edge (cut there: the page clips what runs past it)",
+   "fix": "keep it inside the screen at this width: let it shrink, wrap or stack",
+   "widths": [
+    320
+   ],
+   "from": "consistency",
+   "ids": [
+    "off-viewport"
+   ],
+   "wheres": [
+    "header.nav.nav--centre > div.wrap.nav__bar > button.nav__toggle"
+   ]
+  }
+ ],
+ "waived": [],
+ "warnCount": 24,
+ "at": "2026-11-10T13:08:03.750Z",
+ "openTold": true
+}

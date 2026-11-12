@@ -43,20 +43,19 @@ def _seed_reference_data(engine):
     from ai.recommendation.embeddings import embed_texts
     from ai.recommendation.principles_data import PRINCIPLES
     from backend.models import DesignPrinciple, FurnitureCatalogItem
-    from scripts.seed_catalog import CATALOG_SEED
+    from scripts.seed_catalog import CATALOG_BATCHES
 
-    from datetime import date as _date
 
     with Session(engine) as db:
-        for (name, category, styles, color, price, currency, w, d, h, image_url, product_url) in CATALOG_SEED:
-            db.add(
-                FurnitureCatalogItem(
-                    name=name, category=category, style_tags=styles, color=color,
-                    price=price, currency=currency, width_cm=w, depth_cm=d, height_cm=h,
-                    image_url=image_url, product_url=product_url,
-                    price_verified_at=_date(2026, 9, 9),
+        for verified, rows in CATALOG_BATCHES:
+            for (name, category, styles, color, price, currency, w, d, h, image_url, product_url) in rows:
+                db.add(
+                    FurnitureCatalogItem(
+                        name=name, category=category, style_tags=styles, color=color,
+                        price=price, currency=currency, width_cm=w, depth_cm=d, height_cm=h,
+                        image_url=image_url, product_url=product_url, price_verified_at=verified,
+                    )
                 )
-            )
 
         texts = [f"{p['title']}. {p['body']}" for p in PRINCIPLES]
         vectors = embed_texts(texts)

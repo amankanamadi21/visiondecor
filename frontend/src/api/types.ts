@@ -21,6 +21,12 @@ export interface DesignSession {
   preferred_colors: string[] | null;
   budget: number | null;
   currency: string;
+  // Upfront room-customization choices (2026-11-09) — set once via the
+  // wizard's "your existing furniture" step, before the first generate call.
+  keep_categories: string[];
+  replace_categories: string[];
+  reduce_crowding: boolean;
+  home_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -82,10 +88,33 @@ export interface RecommendationItem {
     space_fit: number;
     affinity: number;
     principle_citations: string[];
+    // 2026-11-11 "why this item?": absent on designs generated before then.
+    candidates_considered?: number;
+    runner_up?: RunnerUp | null;
   };
   rationale: string;
   quantity: number;
   catalog_item: CatalogItem;
+}
+
+export type ScoreFactor = "style_match" | "color_match" | "budget_fit" | "space_fit" | "affinity";
+
+export interface RunnerUp {
+  catalog_item_id: number;
+  name: string;
+  price: number;
+  total_score: number;
+  chosen_total_score: number;
+  deciding_factor: ScoreFactor | null;
+}
+
+export interface BudgetVariant {
+  name: "saver" | "current" | "premium";
+  factor: number;
+  budget: number;
+  total_cost: number;
+  within_budget: boolean;
+  items: { catalog_item_id: number; name: string; category: string; price: number; action: string }[];
 }
 
 export interface Recommendation {
@@ -119,8 +148,16 @@ export interface ConfirmedGeometry {
 // ai/room_analysis/db_adapter.py's confirm_detected_object_geometry.
 export interface DetectedFurnitureItem extends DetectedItem {
   id: number;
+  // The catalog category this item maps to (e.g. "cabinet", "sofa"), or
+  // null when it's display-only — too uncertain, or no catalog match at
+  // all. Only a non-null category is eligible for the wizard's upfront
+  // "keep this, or get something new?" question.
+  category: string | null;
   can_confirm_geometry: boolean;
   confirmed: boolean;
+  // Set only for an item seen in an extra photo (2, 3) and not in an
+  // earlier one — 2026-11-11 multi-photo rooms.
+  photo?: number;
   confirmed_geometry: ConfirmedGeometry | null;
 }
 
@@ -128,10 +165,19 @@ export interface DetectedFurnitureItem extends DetectedItem {
 // photo (pretrained YOLO + ADE20K segmentation; confident furniture here
 // reduces the room's estimated free space, see PLAN.md's "area-only
 // reservation" decision), "fixture_ground_truth" for a recognized sample room.
+// A pixel-space "does this overlap a door/window in the photo" heuristic
+// (ai/room_analysis/condition_check.py) — only ever populated for a real
+// photo, never a sample room (see backend/api/design.py's _spatial_findings).
+export interface DetectedObjectFinding {
+  message: string;
+  severity: "warning";
+}
+
 export interface DetectedObjects {
   source: "real_cv" | "fixture_ground_truth";
   furniture: DetectedFurnitureItem[];
   architectural: DetectedItem[];
+  findings: DetectedObjectFinding[];
 }
 
 export interface StyleResult {
@@ -143,6 +189,8 @@ export interface StyleResult {
     model_name: string;
   };
   is_sample_room: boolean;
+  // The main photo plus any extra photos of the same room analysed with it.
+  photo_count: number;
   has_known_dimensions: boolean;
   room_width_cm: number | null;
   room_length_cm: number | null;
@@ -236,4 +284,35 @@ export interface FeedbackEntry {
   structured_deltas: StructuredDeltas;
   rating: number | null;
   created_at?: string;
+}
+
+// Whole-home planning (2026-11-11): a home groups rooms (designs) under one
+// budget; suggested_budget is the room's floor-area share of it, null when
+// the room has no dimensions or the home has no budget.
+export interface HomeRoom extends DesignSession {
+  area_m2: number | null;
+  spend: number | null;
+  suggested_budget: number | null;
+}
+
+export interface Home {
+  id: number;
+  name: string;
+  budget: number | null;
+  currency: string;
+  preferred_style: Style | null;
+  preferred_colors: string[] | null;
+  created_at: string;
+  rooms: HomeRoom[];
+  total_spend: number;
+}
+
+// Wizard budget step (2026-11-12): totals priced from real catalog items for
+// the categories generation would fill — see GET .../budget-suggestions.
+export interface BudgetSuggestions {
+  currency: string;
+  categories: string[];
+  prices_checked: string | null;
+  tiers: { name: "saver" | "recommended" | "premium"; total: number; items: { category: string; price: number }[] }[];
+  skipped: string[];
 }

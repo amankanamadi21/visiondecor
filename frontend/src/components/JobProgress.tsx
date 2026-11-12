@@ -11,6 +11,7 @@ const STAGE_LABELS: Record<string, string> = {
   recommendation: "Generating recommendations",
   layout_optimization: "Optimizing furniture layout",
   visualization: "Rendering visualization",
+  generate_design: "Picking furniture and planning the layout",
   regenerate_visualization: "Trying a new render of your photo",
 };
 
@@ -70,18 +71,26 @@ export function JobProgress({ jobId, onDone, onError }: JobProgressProps) {
     };
   }, [jobId]);
 
-  if (!job) return <div className="job-progress">Starting…</div>;
+  if (!job) return <div className="job-progress job-progress__label" role="status">Starting…</div>;
 
+  const label = `${STAGE_LABELS[job.stage] ?? job.stage}${job.status === "failed" ? " (failed)" : ""}`;
   return (
     <div className="job-progress">
-      <div className="job-progress__label">
-        {STAGE_LABELS[job.stage] ?? job.stage}
-        {job.status === "failed" && " — failed"}
+      <div className="job-progress__label" role="status">
+        <span>{label}</span>
+        <span className="num">{job.progress}%</span>
       </div>
-      <div className="job-progress__bar-track">
+      <div
+        className="job-progress__bar-track"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={job.progress}
+      >
         <div
           className="job-progress__bar-fill"
-          style={{ width: `${job.progress}%` }}
+          style={{ width: `${Math.max(job.progress, 4)}%` }}
           data-status={job.status}
         />
       </div>

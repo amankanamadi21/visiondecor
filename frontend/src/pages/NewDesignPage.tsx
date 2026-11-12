@@ -1,11 +1,17 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "../components/JobProgress";
 import { DetectedObjectsPanel } from "../components/DetectedObjectsPanel";
-import type { DesignSession, Job, RoomImage, RoomType, Style, StyleResult } from "../api/types";
+import { StyleQuiz } from "../components/StyleQuiz";
+import { BudgetPicker } from "../components/BudgetPicker";
+import { Icon } from "../components/Icon";
+import { ROOM_TYPE_META } from "../components/roomTypes";
+import type { DesignSession, Home, Job, RoomImage, RoomType, Style, StyleResult } from "../api/types";
 
-type Step = "room_type" | "image_source" | "preferences" | "processing" | "generating";
+type Step = "room_type" | "image_source" | "room_choices" | "preferences" | "processing" | "generating";
+
+const CROWDED_FREE_SPACE_THRESHOLD = 0.25; // matches backend/api/design.py's _room_condition_summary
 
 const ROOM_TYPES: { value: RoomType; label: string }[] = [
   { value: "living_room", label: "Living room" },
@@ -14,6 +20,9 @@ const ROOM_TYPES: { value: RoomType; label: string }[] = [
   { value: "study_room", label: "Study room" },
   { value: "other", label: "Other" },
 ];
+
+const STEP_LABELS = ["Room", "Photo", "Your furniture", "Preferences", "Generate"];
+const MAX_EXTRA_PHOTOS = 2; // backend: ai/room_analysis/db_adapter.py MAX_EXTRA_VIEWS
 
 const STYLES: Style[] = ["Modern", "Minimalist", "Contemporary", "Traditional", "Industrial", "Scandinavian"];
 
@@ -84,6 +93,10 @@ const SAMPLE_ROOMS: { file: string; label: string; description: string; matchesR
  * `is_sample_room` flag, not just here. */
 export function NewDesignPage() {
   const navigate = useNavigate();
+  // Whole-home planning (2026-11-11): /designs/new?home=<id> adds the new
+  // room to that home and starts from the home's shared style and colours.
+  const homeId = Number(useSearchParams()[0].get("home")) || null;
+  const [home, setHome] = useState<Home | null>(null);
   const [step, setStep] = useState<Step>("room_type");
   const [roomType, setRoomType] = useState<RoomType | "">("");
   const [session, setSession] = useState<DesignSession | null>(null);
@@ -92,6 +105,11 @@ export function NewDesignPage() {
   const [roomWidthCm, setRoomWidthCm] = useState("");
   const [roomLengthCm, setRoomLengthCm] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  // Other angles of the same room (2026-11-11 multi-photo rooms) — sent
+  // after the main photo as `extra_view` uploads; the backend allows two.
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
+  const [extraStyleJobIds, setExtraStyleJobIds] = useState<number[]>([]);
+  const [extraUploadNote, setExtraUploadNote] = useState<string | null>(null);
   const [jobId, setJobId] = useState<number | null>(null);
   const [styleJobId, setStyleJobId] = useState<number | null>(null);
   const [styleResult, setStyleResult] = useState<StyleResult | null>(null);
@@ -100,6 +118,22 @@ export function NewDesignPage() {
   const [budget, setBudget] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Upfront room-customization choices (2026-11-09) — one choice per
+  // detected CATEGORY (not per physical item), since the recommendation
+  // engine only ever decides keep-vs-replace at category granularity (see
+  // ai/recommendation/scoring.py). A category not in this set defaults to
+  // "keep" — matching what happens automatically when nothing overrides it.
+  const [replaceCategories, setReplaceCategories] = useState<Set<string>>(new Set());
+  const [reduceCrowding, setReduceCrowding] = useState(false);
+
+  useEffect(() => {
+    if (!homeId) return;
+    api.get<{ home: Home }>(`/api/homes/${homeId}`).then(({ home }) => {
+      setHome(home);
+      if (home.preferred_style) setPreferredStyle(home.preferred_style);
+      if (home.preferred_colors) setColorsText(home.preferred_colors.join(", "));
+    }).catch(() => {});
+  }, [homeId]);
 
   async function handleCreateSession(e: FormEvent) {
     e.preventDefault();
@@ -108,6 +142,7 @@ export function NewDesignPage() {
     setSubmitting(true);
     try {
       const res = await api.post<{ session: DesignSession }>("/api/sessions", { room_type: roomType });
+      if (home) await api.post(`/api/homes/${home.id}/rooms`, { session_id: res.session.id });
       setSession(res.session);
       setStep("image_source");
     } catch (err) {
@@ -117,7 +152,27 @@ export function NewDesignPage() {
     }
   }
 
-  async function uploadImage(fileToUpload: File, dimensions?: { width: string; length: string }) {
+  /** Each extra photo is uploaded on its own after the main one; one that
+   * fails (unreadable file, say) is reported but doesn't stop the design. */
+  async function uploadExtraViews(sessionId: number, files: File[]): Promise<number[]> {
+    const jobIds: number[] = [];
+    const failed: string[] = [];
+    for (const file of files) {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("extra_view", "true");
+      try {
+        const res = await api.postForm<{ style_job_id: number | null }>(`/api/sessions/${sessionId}/image`, formData);
+        if (res.style_job_id !== null) jobIds.push(res.style_job_id);
+      } catch (err) {
+        failed.push(`${file.name}: ${err instanceof ApiError ? err.message : "could not be uploaded"}`);
+      }
+    }
+    setExtraUploadNote(failed.length ? `Not added: ${failed.join("; ")}` : null);
+    return jobIds;
+  }
+
+  async function uploadImage(fileToUpload: File, dimensions?: { width: string; length: string }, extras: File[] = []) {
     if (!session) return;
     setError(null);
     setSubmitting(true);
@@ -138,6 +193,7 @@ export function NewDesignPage() {
       }>(`/api/sessions/${session.id}/image`, formData);
       setIsSampleRoom(res.is_sample_room);
       setHasKnownDimensions(res.is_sample_room || Boolean(dimensions?.width && dimensions?.length));
+      setExtraStyleJobIds(!res.is_sample_room && extras.length ? await uploadExtraViews(session.id, extras) : []);
       setJobId(res.job_id);
       setStyleJobId(res.style_job_id);
       setStep("processing");
@@ -152,9 +208,13 @@ export function NewDesignPage() {
     setSelectedFile(e.target.files?.[0] ?? null);
   }
 
+  function handleExtraFilesChange(e: ChangeEvent<HTMLInputElement>) {
+    setExtraFiles(Array.from(e.target.files ?? []).slice(0, MAX_EXTRA_PHOTOS));
+  }
+
   function handleUploadClick() {
     if (!selectedFile) return;
-    uploadImage(selectedFile, { width: roomWidthCm, length: roomLengthCm });
+    uploadImage(selectedFile, { width: roomWidthCm, length: roomLengthCm }, extraFiles);
   }
 
   async function handleUseSample(sampleFile: string) {
@@ -178,18 +238,71 @@ export function NewDesignPage() {
     }
   }
 
-  async function handlePreprocessDone(_job: Job) {
-    if (styleJobId !== null) {
-      await waitForJobDone(styleJobId);
+  /** Groups eligible detected furniture (category != null) by category, so
+   * the room-choices step asks one question per category (not per physical
+   * item — the scoring engine only ever decides keep-vs-replace at category
+   * granularity). */
+  function eligibleCategories(result: StyleResult): Record<string, string[]> {
+    const counts: Record<string, Record<string, number>> = {};
+    for (const item of result.detected_objects.furniture) {
+      if (item.category) {
+        const byLabel = (counts[item.category] ??= {});
+        byLabel[item.label] = (byLabel[item.label] ?? 0) + 1;
+      }
     }
+    return Object.fromEntries(
+      Object.entries(counts).map(([category, byLabel]) => [
+        category,
+        Object.entries(byLabel).map(([label, count]) => (count > 1 ? `${label} ×${count}` : label)),
+      ])
+    );
+  }
+
+  function looksCrowded(result: StyleResult): boolean {
+    return result.free_space_ratio !== null && result.free_space_ratio < CROWDED_FREE_SPACE_THRESHOLD;
+  }
+
+  async function handlePreprocessDone(_job: Job) {
+    for (const id of [styleJobId, ...extraStyleJobIds]) {
+      if (id !== null) await waitForJobDone(id);
+    }
+    let fetchedStyle: StyleResult | null = null;
     if (session) {
       try {
-        const res = await api.get<StyleResult>(`/api/sessions/${session.id}/style`);
-        setStyleResult(res);
+        fetchedStyle = await api.get<StyleResult>(`/api/sessions/${session.id}/style`);
+        setStyleResult(fetchedStyle);
       } catch {
         // Style/detection results are informational only — a fetch failure
         // here shouldn't block the wizard from continuing.
       }
+    }
+    // Only show the room-choices step when there's actually something to
+    // ask about — an empty step with nothing to decide is just friction.
+    const hasSomethingToAsk =
+      fetchedStyle !== null &&
+      (Object.keys(eligibleCategories(fetchedStyle)).length > 0 || looksCrowded(fetchedStyle));
+    setStep(hasSomethingToAsk ? "room_choices" : "preferences");
+  }
+
+  function toggleReplaceCategory(category: string) {
+    setReplaceCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(category)) next.delete(category);
+      else next.add(category);
+      return next;
+    });
+  }
+
+  async function handleRoomChoicesSubmit() {
+    if (!session || !styleResult) return;
+    const categories = Object.keys(eligibleCategories(styleResult));
+    const replace_categories = categories.filter((c) => replaceCategories.has(c));
+    const keep_categories = categories.filter((c) => !replaceCategories.has(c));
+    try {
+      await api.patch(`/api/sessions/${session.id}`, { keep_categories, replace_categories, reduce_crowding: reduceCrowding });
+    } catch {
+      // Non-fatal — worst case, generation falls back to its automatic
+      // style-mismatch heuristic instead of the user's explicit choice.
     }
     setStep("preferences");
   }
@@ -231,43 +344,88 @@ export function NewDesignPage() {
     ? SAMPLE_ROOMS.filter((s) => s.matchesRoomType === roomType)
     : SAMPLE_ROOMS;
 
+  const stepIndex: Record<Step, number> = {
+    room_type: 0, image_source: 1, processing: 1, room_choices: 2, preferences: 3, generating: 4,
+  };
+  const current = stepIndex[step];
+
   return (
     <div className="new-design-page">
-      <h1>New Design</h1>
-      {error && <div className="auth-form__error">{error}</div>}
+      <div className="page-head">
+        <div>
+          <span className="eyebrow">{home ? `New room in ${home.name}` : "New design"}</span>
+          <h1>Design a room</h1>
+        </div>
+      </div>
+
+      <ol className="stepper" aria-label="Progress">
+        {STEP_LABELS.map((label, i) => (
+          <li
+            key={label}
+            className={`stepper__item${i < current ? " stepper__item--done" : ""}${i === current ? " stepper__item--current" : ""}`}
+            aria-current={i === current ? "step" : undefined}
+          >
+            <span className="stepper__bar" />
+            <span className="stepper__label">
+              {i < current ? <Icon name="check" size={14} /> : <span className="num" aria-hidden="true">{i + 1}</span>}
+              <span>{label}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      {error && (
+        <div className="auth-form__error" role="alert">
+          <Icon name="alert" size={16} />
+          {error}
+        </div>
+      )}
 
       {step === "room_type" && (
         <form onSubmit={handleCreateSession} className="wizard-step">
-          <h2>Step 1 — What room is this?</h2>
-          <div className="room-type-grid">
-            {ROOM_TYPES.map((rt) => (
-              <label key={rt.value} className={roomType === rt.value ? "selected" : ""}>
-                <input
-                  type="radio"
-                  name="room_type"
-                  value={rt.value}
-                  checked={roomType === rt.value}
-                  onChange={() => setRoomType(rt.value)}
-                />
-                {rt.label}
-              </label>
-            ))}
+          <h2>What room is this?</h2>
+          <p className="wizard-step__hint">We use the room type to decide which kinds of furniture it needs.</p>
+          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+            <legend className="visually-hidden">Room type</legend>
+            <div className="room-type-grid">
+              {ROOM_TYPES.map((rt) => (
+                <label key={rt.value} className={roomType === rt.value ? "selected" : ""}>
+                  <input
+                    type="radio"
+                    name="room_type"
+                    value={rt.value}
+                    checked={roomType === rt.value}
+                    onChange={() => setRoomType(rt.value)}
+                  />
+                  <span className="choice-card__icon">
+                    <Icon name={ROOM_TYPE_META[rt.value].icon} size={20} />
+                  </span>
+                  {rt.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="wizard-step__actions">
+            <button type="submit" disabled={!roomType || submitting}>
+              Continue
+              <Icon name="arrow-right" size={16} />
+            </button>
           </div>
-          <button type="submit" disabled={!roomType || submitting}>
-            Continue
-          </button>
         </form>
       )}
 
       {step === "image_source" && (
         <div className="wizard-step">
-          <h2>Step 2 — Choose a room photo</h2>
+          <h2>Choose a room photo</h2>
+          <p className="wizard-step__hint">Start from a built-in sample room, or upload a photo of your own.</p>
 
-          <div className="wizard-step__honesty-note">
-            If you upload your own photo, we run real style recognition and real furniture/architectural
-            detection on it (shown after upload). Confident furniture detections reduce the estimated free
-            space we recommend into, but nothing is placed at a specific spot — a single photo can't measure
-            exact positions. Sample rooms below use labeled demo data instead of live detection.
+          <div className="notice notice--info">
+            <Icon name="info" size={16} />
+            <span>
+              Your own photo gets real style recognition and real furniture and architecture detection.
+              Detected furniture reduces the estimated free space, but nothing is placed at an exact spot:
+              one photo can't measure positions. Sample rooms use labelled demo data instead.
+            </span>
           </div>
 
           <h3>Sample rooms</h3>
@@ -280,7 +438,7 @@ export function NewDesignPage() {
                 onClick={() => handleUseSample(s.file)}
                 disabled={submitting}
               >
-                <img src={`/samples/${s.file}.jpg`} alt={s.label} />
+                <img src={`/samples/${s.file}.jpg`} alt="" loading="lazy" />
                 <strong>{s.label}</strong>
                 <span>{s.description}</span>
               </button>
@@ -293,6 +451,7 @@ export function NewDesignPage() {
               Room width (cm)
               <input
                 type="number"
+                inputMode="numeric"
                 min={50}
                 max={3000}
                 value={roomWidthCm}
@@ -304,6 +463,7 @@ export function NewDesignPage() {
               Room length (cm)
               <input
                 type="number"
+                inputMode="numeric"
                 min={50}
                 max={3000}
                 value={roomLengthCm}
@@ -313,91 +473,196 @@ export function NewDesignPage() {
             </label>
           </div>
           <p className="wizard-step__hint">
-            Optional — but without both, you'll get a real style prediction and nothing else, since a layout
-            can't be computed without knowing the room's size.
+            Optional, but without both you'll get a style prediction only: a layout needs the room's size.
           </p>
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFileChange} />
-          {selectedFile && <p className="wizard-step__hint">Selected: {selectedFile.name}</p>}
-          <button type="button" onClick={handleUploadClick} disabled={!selectedFile || submitting}>
-            {submitting ? "Uploading…" : "Upload & continue"}
-          </button>
+          <label className="dropzone">
+            <span className="dropzone__icon">
+              <Icon name={selectedFile ? "image" : "upload"} size={22} />
+            </span>
+            {selectedFile ? selectedFile.name : "Choose a room photo"}
+            <small>JPEG, PNG or WebP</small>
+            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFileChange} />
+          </label>
+          {selectedFile && (
+            <label className="dropzone dropzone--extra">
+              <span className="dropzone__icon">
+                <Icon name="layers" size={20} />
+              </span>
+              {extraFiles.length
+                ? extraFiles.map((f) => f.name).join(", ")
+                : `Add up to ${MAX_EXTRA_PHOTOS} more angles of the same room (optional)`}
+              <small>Style and free space are judged from all photos; the main photo is the one redesigned.</small>
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleExtraFilesChange} />
+            </label>
+          )}
+          <div className="wizard-step__actions">
+            <button type="button" onClick={handleUploadClick} disabled={!selectedFile || submitting}>
+              {submitting ? "Uploading…" : "Upload and continue"}
+              {!submitting && <Icon name="arrow-right" size={16} />}
+            </button>
+          </div>
         </div>
       )}
 
       {step === "processing" && jobId !== null && (
         <div className="wizard-step">
-          <h2>Preparing your image</h2>
+          <h2>Reading your room</h2>
+          <p className="wizard-step__hint">
+            Detecting furniture, walls, windows and doors, and recognising the style
+            {extraStyleJobIds.length > 0 && ` across ${extraStyleJobIds.length + 1} photos`}.
+          </p>
+          {extraUploadNote && (
+            <div className="notice notice--warn" role="status">
+              <Icon name="alert" size={16} />
+              <span>{extraUploadNote}</span>
+            </div>
+          )}
           {isSampleRoom && (
-            <p className="sample-room-badge">Sample room — using demo analysis data.</p>
+            <div className="sample-room-badge">
+              <Icon name="info" size={16} />
+              <span>Sample room: using its labelled demo data.</span>
+            </div>
           )}
           <JobProgress jobId={jobId} onDone={handlePreprocessDone} />
         </div>
       )}
 
+      {step === "room_choices" && styleResult && (
+        <div className="wizard-step">
+          <h2>Your existing furniture</h2>
+          <p className="wizard-step__hint">
+            Tell us what to do with what's already in the room. We only recommend new items where you want them.
+          </p>
+          {Object.entries(eligibleCategories(styleResult)).map(([category, labels]) => (
+            <div key={category} className="room-choice">
+              <div className="room-choice__label">
+                <strong>{labels.join(", ")}</strong>
+                <small>{category}</small>
+              </div>
+              <div className="segmented" role="radiogroup" aria-label={`What to do with ${labels.join(", ")}`}>
+                <label>
+                  <input
+                    type="radio"
+                    name={`category-${category}`}
+                    checked={!replaceCategories.has(category)}
+                    onChange={() => replaceCategories.has(category) && toggleReplaceCategory(category)}
+                  />
+                  Keep it
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name={`category-${category}`}
+                    checked={replaceCategories.has(category)}
+                    onChange={() => !replaceCategories.has(category) && toggleReplaceCategory(category)}
+                  />
+                  Get something new
+                </label>
+              </div>
+            </div>
+          ))}
+          {looksCrowded(styleResult) && (
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={reduceCrowding}
+                onChange={(e) => setReduceCrowding(e.target.checked)}
+              />
+              <span className="switch__track" aria-hidden="true" />
+              This room looks quite crowded: recommend fewer new items
+            </label>
+          )}
+          <div className="wizard-step__actions">
+            <button type="button" onClick={handleRoomChoicesSubmit}>
+              Continue
+              <Icon name="arrow-right" size={16} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {step === "preferences" && (
         <form onSubmit={handleGenerate} className="wizard-step">
-          <h2>Step 3 — Your preferences</h2>
+          <h2>Your preferences</h2>
+          <p className="wizard-step__hint">Recommendations are scored on these, plus the room's free space.</p>
           {!isSampleRoom && !hasKnownDimensions && (
             <div className="wizard-step__honesty-note">
-              No room dimensions were provided, so generating a design will fail with a clear message —
-              you'll still see a real style prediction on the results page. Go back and enter dimensions, or
-              pick a sample room, to see the full pipeline.
+              <Icon name="alert" size={16} />
+              <span>
+                No room dimensions were given, so generating a layout will fail with a clear message. You'll
+                still see a real style prediction. Go back and enter dimensions, or pick a sample room, to see
+                the full pipeline.
+              </span>
             </div>
           )}
           {!isSampleRoom && hasKnownDimensions && (
-            <div className="wizard-step__honesty-note">
-              Detected furniture (below, if any) reduces the free space we plan around, but nothing is placed
-              at a specific spot in the layout — a single photo can't measure exact positions.
+            <div className="notice notice--info">
+              <Icon name="info" size={16} />
+              <span>
+                Detected furniture reduces the free space we plan around, but nothing is placed at an exact spot:
+                one photo can't measure positions.
+              </span>
             </div>
           )}
           {styleResult && (
-            <p className="wizard-step__honesty-note room-condition">{styleResult.room_condition}</p>
+            <div className="notice notice--info room-condition">
+              <Icon name="ruler" size={16} />
+              <span>{styleResult.room_condition}</span>
+            </div>
           )}
-          {styleResult && <DetectedObjectsPanel detected={styleResult.detected_objects} />}
-          <label>
-            Preferred style
-            <select value={preferredStyle} onChange={(e) => setPreferredStyle(e.target.value as Style)} required>
-              <option value="">Select a style…</option>
+          {styleResult && <DetectedObjectsPanel detected={styleResult.detected_objects} photoCount={styleResult.photo_count} />}
+
+          <fieldset style={{ border: 0, padding: 0, margin: "24px 0 16px" }}>
+            <legend style={{ fontSize: 14, fontWeight: 500, color: "var(--vd-ink-soft)", padding: 0 }}>Preferred style</legend>
+            <StyleQuiz onSuggest={setPreferredStyle} />
+            <div className="style-grid">
               {STYLES.map((s) => (
-                <option key={s} value={s}>
+                <label key={s} className={`choice-card${preferredStyle === s ? " selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="preferred_style"
+                    value={s}
+                    checked={preferredStyle === s}
+                    onChange={() => setPreferredStyle(s)}
+                    required
+                  />
                   {s}
-                </option>
+                </label>
               ))}
-            </select>
-          </label>
+            </div>
+          </fieldset>
           <label>
-            Preferred colors (comma-separated)
+            Preferred colours
             <input
               type="text"
               value={colorsText}
               onChange={(e) => setColorsText(e.target.value)}
               placeholder="e.g. white, natural wood"
+              aria-describedby="colors-hint"
             />
+            <span id="colors-hint" className="field__hint">Separate colours with commas.</span>
           </label>
-          <label>
-            Total budget (INR)
-            <input
-              type="number"
-              min={0}
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              placeholder="e.g. 60000"
-              required
+          {session && (
+            <BudgetPicker
+              sessionId={session.id} style={preferredStyle} currency={session.currency}
+              homeId={home?.id ?? null} value={budget} onChange={setBudget}
             />
-          </label>
-          <p className="wizard-step__hint">
-            Recommendations may occasionally exceed this budget for a category if no cheaper option fits —
-            we'll always show you by how much.
-          </p>
-          <button type="submit" disabled={!preferredStyle || !budget || submitting}>
-            {submitting ? "Starting…" : "Generate my design"}
-          </button>
+          )}
+          <div className="wizard-step__actions">
+            <button type="submit" disabled={!preferredStyle || !budget || submitting}>
+              <Icon name="sparkle" size={16} />
+              {submitting ? "Starting…" : "Generate my design"}
+            </button>
+          </div>
         </form>
       )}
 
       {step === "generating" && jobId !== null && (
         <div className="wizard-step">
           <h2>Generating your design</h2>
+          <p className="wizard-step__hint">
+            Scoring furniture, then placing it with the layout optimiser. This usually takes under a minute.
+          </p>
           <JobProgress jobId={jobId} onDone={handleGenerateDone} onError={handleGenerateError} />
         </div>
       )}

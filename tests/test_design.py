@@ -250,6 +250,32 @@ def test_report_pdf_404s_for_another_users_session(client, app, csrf_headers):
     assert client.get(f"/api/sessions/{session_id}/report.pdf").status_code == 404
 
 
+def test_upfront_replace_category_choice_flows_through_a_real_generate_call(client, app, csrf_headers):
+    """End-to-end wiring check (2026-11-09) for the wizard's new upfront
+    room-customization step — not just the isolated scoring-engine test in
+    tests/test_recommendation.py. bedroom_small_scandinavian's existing "Old
+    Wardrobe" covers "cabinet" and matches preferred_style, so by default
+    nothing here would be replaced (see test_matching_style_never_flags_a_
+    replacement) — asking to replace "cabinet" upfront via PATCH must still
+    produce a real "replace" item through the full job pipeline."""
+    _register_and_login(client, email="upfront@example.com")
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    _set_preferences(client, csrf_headers, session_id, style="Scandinavian", budget=60000)
+    client.patch(
+        f"/api/sessions/{session_id}", json={"replace_categories": ["cabinet"]}, headers=csrf_headers()
+    )
+
+    resp = client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers())
+    job = _poll_job_to_terminal(client, resp.json["job_id"])
+    assert job["status"] == "done", job
+
+    rec = client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]
+    cabinet_items = [i for i in rec["items"] if i["catalog_item"]["category"] == "cabinet"]
+    assert len(cabinet_items) == 1
+    assert cabinet_items[0]["action"] == "replace"
+
+
 def test_generation_updates_the_users_personalization_affinity(client, app, csrf_headers):
     from backend.models.user import User, UserPreference
 
@@ -269,3 +295,75 @@ def test_generation_updates_the_users_personalization_affinity(client, app, csrf
             assert pref is not None
             assert pref.style_affinity.get("Scandinavian", 0) >= 1
             assert sum(pref.category_affinity.values()) >= 1
+
+
+def test_each_recommended_item_records_what_it_beat(client, app, csrf_headers):
+    """2026-11-11 "why this item?": every scored category stores how many
+    candidates were compared and its runner-up with real scores."""
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    _set_preferences(client, csrf_headers, session_id)
+    job = _poll_job_to_terminal(client, client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers()).json["job_id"])
+    assert job["status"] == "done", job
+
+    items = client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]["items"]
+    with_rivals = [i for i in items if i["score_breakdown"].get("runner_up")]
+    assert with_rivals, "the seeded catalog has several items per category"
+    for item in with_rivals:
+        runner = item["score_breakdown"]["runner_up"]
+        assert item["score_breakdown"]["candidates_considered"] >= 2
+        assert runner["catalog_item_id"] != item["catalog_item"]["id"]
+        assert runner["chosen_total_score"] >= runner["total_score"]
+
+
+def test_budget_variants_are_read_only_and_the_current_one_matches_generation(client, app, csrf_headers):
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+    assert client.get(f"/api/sessions/{session_id}/budget-variants").status_code == 409  # no preferences yet
+    _set_preferences(client, csrf_headers, session_id, budget=60000)
+
+    resp = client.get(f"/api/sessions/{session_id}/budget-variants")
+    assert resp.status_code == 200
+    variants = {v["name"]: v for v in resp.json["variants"]}
+    assert [variants[n]["budget"] for n in ("saver", "current", "premium")] == [36000, 60000, 90000]
+    assert client.get(f"/api/sessions/{session_id}/iterations").json["iterations"] == []  # nothing saved
+
+    job = _poll_job_to_terminal(client, client.post(f"/api/sessions/{session_id}/generate", headers=csrf_headers()).json["job_id"])
+    assert job["status"] == "done", job
+    generated = client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]["items"]
+    assert sorted(i["catalog_item"]["id"] for i in generated) == sorted(
+        i["catalog_item_id"] for i in variants["current"]["items"]
+    )
+
+
+def test_budget_suggestions_are_real_catalog_price_sums_for_the_categories_generation_fills(client, app, csrf_headers):
+    """2026-11-12: the wizard's Saver / Recommended / Premium budgets."""
+    import statistics
+
+    from backend.models.catalog import FurnitureCatalogItem
+
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+    assert client.get(f"/api/sessions/{session_id}/budget-suggestions").status_code == 409  # no analysis yet
+    _attach_fixture(app, session_id, "bedroom_small_scandinavian")
+
+    body = client.get(f"/api/sessions/{session_id}/budget-suggestions?style=Scandinavian").json
+    tiers = {t["name"]: t for t in body["tiers"]}
+    assert body["categories"] and body["prices_checked"]
+    assert tiers["saver"]["total"] <= tiers["recommended"]["total"] <= tiers["premium"]["total"]
+    with app.app_context(), Session(get_engine()) as db:
+        prices = {
+            c: sorted(float(p) for (p,) in db.query(FurnitureCatalogItem.price).filter_by(category=c))
+            for c in body["categories"]
+        }
+    assert tiers["saver"]["total"] == round(sum(p[0] for p in prices.values()), 2)
+    assert tiers["recommended"]["total"] == round(sum(statistics.median_low(p) for p in prices.values()), 2)
+    assert tiers["premium"]["total"] == round(sum(p[-1] for p in prices.values()), 2)
+
+    kept = body["categories"][0]
+    client.patch(f"/api/sessions/{session_id}", json={"keep_categories": [kept]}, headers=csrf_headers())
+    after = client.get(f"/api/sessions/{session_id}/budget-suggestions?style=Scandinavian").json
+    assert kept not in after["categories"]
+    assert client.get(f"/api/sessions/{session_id}/budget-suggestions?style=Gothic").status_code == 400

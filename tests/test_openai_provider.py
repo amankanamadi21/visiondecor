@@ -11,6 +11,7 @@ mistake (explicit user instruction: minimal usage, never overused).
 from __future__ import annotations
 
 import base64
+import io
 import os
 from unittest.mock import MagicMock, patch
 
@@ -85,16 +86,41 @@ def test_unreadable_photo_bytes_raise_unavailable_before_any_network_call():
     mock_post.assert_not_called()  # never spend a call on an input we can't even prepare
 
 
-def test_request_uses_low_quality_by_default():
-    # Cost-discipline regression guard: quality must never silently drift to
-    # a more expensive default.
+def test_request_uses_medium_quality_and_the_mini_model():
+    # Cost-discipline regression guard: medium quality on the mini model was
+    # approved on 2026-11-11 for realism; anything pricier must be a decision,
+    # never a silent drift.
     provider = OpenAIImageEditProvider("fake-key")
     fake_response = MagicMock(status_code=200)
     fake_response.json.return_value = {"data": [{"b64_json": base64.b64encode(b"x").decode("ascii")}]}
     with patch("requests.post", return_value=fake_response) as mock_post:
         provider.render(_TINY_PNG, "prompt")
     _, kwargs = mock_post.call_args
-    assert kwargs["data"]["quality"] == "low"
+    assert kwargs["data"]["quality"] == "medium"
+    assert kwargs["data"]["model"] == "gpt-image-1-mini"
+
+
+def test_a_mask_is_sent_with_the_photo_at_the_photos_shape():
+    from PIL import Image
+
+    photo = Image.new("RGB", (1600, 1000), (200, 190, 180))
+    buf = io.BytesIO()
+    photo.save(buf, format="JPEG")
+    mask = Image.new("L", (1600, 1000), 0)
+    mask.paste(255, (0, 600, 1600, 1000))
+
+    provider = OpenAIImageEditProvider("fake-key")
+    fake_response = MagicMock(status_code=200)
+    fake_response.json.return_value = {"data": [{"b64_json": base64.b64encode(b"x").decode("ascii")}]}
+    with patch("requests.post", return_value=fake_response) as mock_post:
+        provider.render(buf.getvalue(), "prompt", mask=mask)
+    _, kwargs = mock_post.call_args
+    assert "mask" in kwargs["files"]
+    assert kwargs["data"]["size"] == "1536x1024"  # landscape photo, not a forced square
+    sent_mask = Image.open(io.BytesIO(kwargs["files"]["mask"][1]))
+    assert sent_mask.size == (1536, 1024)
+    assert sent_mask.getchannel("A").getpixel((10, 1000)) == 0  # floor: editable (transparent)
+    assert sent_mask.getchannel("A").getpixel((10, 10)) == 255  # wall: protected
 
 
 def test_structure_preserving_is_true():

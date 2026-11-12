@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Layout, LayoutObject, RoomGeometry } from "../api/types";
+import { Icon } from "./Icon";
 
 /**
  * Interactive counterpart to FloorPlanView's static server-rendered SVG.
@@ -136,21 +137,24 @@ export function FloorPlanEditor({ sessionId, layout, onUpdated }: Props) {
 
   return (
     <div className="floorplan-editor">
-      <p className="wizard-step__hint">Drag any recommended item to reposition it. Click an item to rotate it 90°.</p>
-      {error && <div className="auth-form__error">{error}</div>}
+      <p className="wizard-step__hint">Drag a recommended item to move it. Click it to rotate 90°.</p>
+      {error && <div className="auth-form__error" role="alert">{error}</div>}
       <div
         className={`floorplan-editor__banner ${anyFailed ? "floorplan-editor__banner--fail" : "floorplan-editor__banner--ok"}`}
       >
-        {anyFailed ? "⚠ This arrangement violates a constraint:" : "✓ This arrangement satisfies every hard constraint."}
-        {anyFailed && (
-          <ul>
-            {Object.entries(constraints)
-              .filter(([, ok]) => !ok)
-              .map(([key]) => (
-                <li key={key}>{CONSTRAINT_LABELS[key] ?? key}</li>
-              ))}
-          </ul>
-        )}
+        <Icon name={anyFailed ? "alert" : "check"} size={16} />
+        <div>
+          {anyFailed ? "This arrangement breaks a placement rule:" : "This arrangement passes every placement rule."}
+          {anyFailed && (
+            <ul>
+              {Object.entries(constraints)
+                .filter(([, ok]) => !ok)
+                .map(([key]) => (
+                  <li key={key}>{CONSTRAINT_LABELS[key] ?? key}</li>
+                ))}
+            </ul>
+          )}
+        </div>
       </div>
       <svg
         ref={svgRef}

@@ -59,7 +59,22 @@ def _map_label(raw_label: str) -> str | None:
     return None
 
 
+# ADE20K labels that are part of the room itself, not things in it: never
+# counted as movable objects for masked editing (ai/visualization/masking.py).
+STRUCTURE_SUBSTRINGS = (
+    "wall", "floor", "ceiling", "window", "door", "stair", "step", "railing", "bannister",
+    "column", "beam", "curtain", "blind", "sky", "tree", "grass", "building", "house", "fence",
+)
+
+
 def segment_architecture(image_path: str, *, min_region_area_px: int = 400) -> list[ArchitecturalRegion]:
+    return segment_room(image_path, min_region_area_px=min_region_area_px)[0]
+
+
+def segment_room(image_path: str, *, min_region_area_px: int = 400) -> tuple[list[ArchitecturalRegion], np.ndarray]:
+    """The architectural regions, plus a boolean per-pixel map of everything
+    that is an object in the room (furniture, shelves, baskets, clutter):
+    any ADE20K class that isn't structure. One model pass for both."""
     import cv2
     import torch
     from PIL import Image
@@ -93,9 +108,13 @@ def segment_architecture(image_path: str, *, min_region_area_px: int = 400) -> l
         mask = seg_map == class_id
         if mapped in masks_by_label:
             masks_by_label[mapped] = masks_by_label[mapped] | mask
+            # Bug fixed 2026-11-11: this used to overwrite with the last merged
+            # class's probability ("screen door" after "door"), so a real door
+            # was reported at 0% confidence.
+            max_prob_by_label[mapped] = np.maximum(max_prob_by_label[mapped], probs_upsampled[class_id])
         else:
             masks_by_label[mapped] = mask
-        max_prob_by_label[mapped] = probs_upsampled[class_id]
+            max_prob_by_label[mapped] = probs_upsampled[class_id]
 
     regions: list[ArchitecturalRegion] = []
     for label, mask in masks_by_label.items():
@@ -121,4 +140,9 @@ def segment_architecture(image_path: str, *, min_region_area_px: int = 400) -> l
                 area_px=area,
             )
         )
-    return regions
+
+    structure_ids = [
+        int(i) for i, raw in id2label.items() if any(sub in raw.lower() for sub in STRUCTURE_SUBSTRINGS)
+    ]
+    objects = ~np.isin(seg_map, structure_ids)
+    return regions, objects

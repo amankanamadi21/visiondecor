@@ -36,6 +36,9 @@ class RenderResult:
     structure_preserving: bool
     structure_similarity: float | None
     cache_hit: bool
+    # True when the original photo's pixels were restored wherever the
+    # generated frame still matches it (ai/visualization/masking.composite).
+    masked: bool = False
 
 
 def _resolve_structure_preserving(
@@ -65,6 +68,7 @@ def render_with_fallback(
     cache: RenderCache,
     *,
     bypass_cache: bool = False,
+    edit_mask=None,
 ) -> RenderResult | None:
     """`bypass_cache` is for a user-requested "try again" — skips the cache
     lookup (so a provider is actually called again instead of handing back
@@ -83,7 +87,14 @@ def render_with_fallback(
     is strictly worse. A non-editing provider is now only used as the
     genuine last resort — when no editing provider produced any attempt at
     all (all unavailable) — never to override an editing attempt already in
-    hand, however imperfect."""
+    hand, however imperfect.
+
+    `edit_mask` (2026-11-11, ai/visualization/masking.py): when given, a
+    provider that `supports_mask` is asked to repaint only the masked floor
+    zone, and every editing provider's output gets the original photo's own
+    pixels restored wherever it still matches the photo (masking.composite).
+    Non-editing providers are never composited: their image is a different
+    room, and pasting real walls around it would be a collage."""
     fallback_result: RenderResult | None = None
 
     for provider in providers:
@@ -93,29 +104,47 @@ def render_with_fallback(
             # provider's unrelated room instead.
             continue
 
-        key = cache_key(room_photo_bytes, prompt, provider.name)
+        key = cache_key(room_photo_bytes, prompt + ("|masked" if edit_mask is not None else ""), provider.name)
         cached = None if bypass_cache else cache.get(key)
         if cached is not None:
+            masked = edit_mask is not None and provider.structure_preserving
             preserved, score = _resolve_structure_preserving(provider, room_photo_bytes, cached)
             result = RenderResult(
                 image_bytes=cached, provider_name=provider.name,
-                structure_preserving=preserved, structure_similarity=score, cache_hit=True,
+                structure_preserving=preserved, structure_similarity=score, cache_hit=True, masked=masked,
             )
         else:
             try:
-                image_bytes = provider.render(room_photo_bytes, prompt)
+                if edit_mask is not None and getattr(provider, "supports_mask", False):
+                    image_bytes = provider.render(room_photo_bytes, prompt, mask=edit_mask)
+                else:
+                    image_bytes = provider.render(room_photo_bytes, prompt)
             except RenderUnavailableError as exc:
                 logger.info("Provider %s unavailable, trying next: %s", provider.name, exc)
                 continue
 
+            masked = False
+            if edit_mask is not None and provider.structure_preserving:
+                from ai.visualization.masking import composite
+
+                cache.put(key + "_raw", image_bytes)  # the model's own frame, to re-tune the paste-back offline
+                try:
+                    image_bytes = composite(room_photo_bytes, image_bytes, edit_mask)
+                    masked = True
+                except Exception:  # noqa: BLE001 — an undecodable result is judged by the check below
+                    logger.exception("Could not composite %s's result onto the original photo", provider.name)
+
             cache.put(key, image_bytes)
             preserved, score = _resolve_structure_preserving(provider, room_photo_bytes, image_bytes)
+            # The composite keeps the model's frame wherever it differs from
+            # the photo (masking.composite), so a moved door is possible and
+            # the structure claim stays with the measured check.
             result = RenderResult(
                 image_bytes=image_bytes, provider_name=provider.name,
-                structure_preserving=preserved, structure_similarity=score, cache_hit=False,
+                structure_preserving=preserved, structure_similarity=score, cache_hit=False, masked=masked,
             )
 
-        if preserved or not provider.structure_preserving:
+        if result.structure_preserving or not provider.structure_preserving:
             return result
         logger.info(
             "Provider %s claimed editing capability but failed the structure check (score=%s); trying next",

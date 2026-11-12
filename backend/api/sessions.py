@@ -23,6 +23,10 @@ bp = Blueprint("sessions", __name__, url_prefix="/api/sessions")
 ALLOWED_ROOM_TYPES = {"living_room", "bedroom", "office", "study_room", "other"}
 # FR-3 style categories, exactly as named in the report.
 ALLOWED_STYLES = {"Modern", "Minimalist", "Contemporary", "Traditional", "Industrial", "Scandinavian"}
+# ai.recommendation.needs.ALL_CATEGORIES_PRIORITY's own vocabulary — kept as
+# a plain literal here (not imported) so this route never depends on the
+# recommendation engine module just to validate a string.
+ALLOWED_CATEGORIES = {"sofa", "bed", "table", "chair", "cabinet", "shelf", "lighting", "rug", "curtain", "decor"}
 
 
 def _session_dict(s: DesignSession) -> dict:
@@ -35,9 +39,25 @@ def _session_dict(s: DesignSession) -> dict:
         "preferred_colors": s.preferred_colors,
         "budget": float(s.budget) if s.budget is not None else None,
         "currency": s.currency,
+        "keep_categories": s.keep_categories,
+        "replace_categories": s.replace_categories,
+        "reduce_crowding": s.reduce_crowding,
+        "home_id": s.home_id,
         "created_at": s.created_at.isoformat(),
         "updated_at": s.updated_at.isoformat(),
     }
+
+
+def _validate_category_list(value, field: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(c, str) for c in value):
+        raise validation_error(f"{field} must be a list of strings.", {"field": field})
+    invalid = [c for c in value if c not in ALLOWED_CATEGORIES]
+    if invalid:
+        raise validation_error(
+            f"{field} contains unknown categories {invalid} — must be one of {sorted(ALLOWED_CATEGORIES)}.",
+            {"field": field},
+        )
+    return value
 
 
 def get_owned_session(db, session_id: int, user_id: int) -> DesignSession:
@@ -122,6 +142,18 @@ def update_session_preferences(session_id: int):
         if not isinstance(currency, str) or len(currency) != 3:
             raise validation_error("currency must be a 3-letter code.", {"field": "currency"})
         design_session.currency = currency.upper()
+
+    # Upfront room-customization choices (2026-11-09) — see
+    # backend/models/session.py's column docstring and
+    # ai/recommendation/scoring.py's user_keep_categories/user_replace_categories.
+    if "keep_categories" in data:
+        design_session.keep_categories = _validate_category_list(data["keep_categories"], "keep_categories")
+    if "replace_categories" in data:
+        design_session.replace_categories = _validate_category_list(data["replace_categories"], "replace_categories")
+    if "reduce_crowding" in data:
+        if not isinstance(data["reduce_crowding"], bool):
+            raise validation_error("reduce_crowding must be a boolean.", {"field": "reduce_crowding"})
+        design_session.reduce_crowding = data["reduce_crowding"]
 
     db.commit()
     return jsonify({"session": _session_dict(design_session)})

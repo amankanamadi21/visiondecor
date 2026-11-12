@@ -1,0 +1,11 @@
+{
+ "page": "landing.html",
+ "url": null,
+ "root": null,
+ "kind": "software",
+ "category": "AI interior design recommendation and layout optimization",
+ "primary": "Try VisionDecor",
+ "rounds": 3,
+ "start": "2026-11-09T09:51:23.821Z",
+ "by": "gate.mjs --start"
+}

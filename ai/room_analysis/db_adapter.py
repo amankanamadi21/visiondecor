@@ -173,6 +173,14 @@ def _estimate_reserved_area_cm2(db: Session, detections: list) -> float:
     return total
 
 
+def _free_space_ratio(room_area_cm2: float, reserved_area_cm2: float) -> float | None:
+    from ai.recommendation.scoring import DEFAULT_FREE_SPACE_RATIO
+
+    if reserved_area_cm2 <= 0:
+        return None
+    return max(MIN_FREE_SPACE_RATIO, DEFAULT_FREE_SPACE_RATIO - reserved_area_cm2 / room_area_cm2)
+
+
 def _recompute_free_space_ratio(db: Session, analysis: RoomAnalysis) -> None:
     """(Re)derives free_space_ratio from every REAL_DETECTION row currently
     on `analysis` — called at initial persist time and again whenever a
@@ -184,15 +192,124 @@ def _recompute_free_space_ratio(db: Session, analysis: RoomAnalysis) -> None:
     if room_area_cm2 <= 0:
         return
     real_detections = [obj for obj in analysis.detected_objects if obj.source == DetectionSource.REAL_DETECTION]
-    reserved_area_cm2 = _estimate_reserved_area_cm2(db, real_detections)
+    analysis.free_space_ratio = _free_space_ratio(room_area_cm2, _estimate_reserved_area_cm2(db, real_detections))
 
-    from ai.recommendation.scoring import DEFAULT_FREE_SPACE_RATIO
 
-    if reserved_area_cm2 > 0:
-        reserved_ratio = reserved_area_cm2 / room_area_cm2
-        analysis.free_space_ratio = max(MIN_FREE_SPACE_RATIO, DEFAULT_FREE_SPACE_RATIO - reserved_ratio)
-    else:
-        analysis.free_space_ratio = None
+# ---------- multi-photo rooms (2026-11-11) ----------
+#
+# A design has one PRIMARY photo (dimensions, the "Before" image, the photo
+# every render edits) and up to MAX_EXTRA_VIEWS extra photos of the same
+# room from other angles. An extra view is a RoomImage whose quality_flags
+# carry {"extra_view": True, "primary_image_id": <id>}; it gets the same
+# real style recognition and detection as any upload, but is never the
+# "latest analysis": it only adds evidence to its primary (summarize_views).
+MAX_EXTRA_VIEWS = 2
+
+
+def is_extra_view(image: RoomImage) -> bool:
+    return bool((image.quality_flags or {}).get("extra_view"))
+
+
+def latest_primary_analysis(db: Session, session_id: int) -> RoomAnalysis | None:
+    """The newest analysis of the session's primary photo. Every "which
+    analysis does this design use" lookup goes through here, so an extra
+    view can never become the photo that is measured, shown or rendered."""
+    analyses = db.execute(
+        select(RoomAnalysis)
+        .join(RoomImage, RoomAnalysis.image_id == RoomImage.id)
+        .where(RoomImage.session_id == session_id)
+        .order_by(RoomAnalysis.created_at.desc())
+    ).scalars()
+    return next((a for a in analyses if not is_extra_view(a.image)), None)
+
+
+def extra_view_analyses(db: Session, primary: RoomAnalysis) -> list[RoomAnalysis]:
+    """Finished analyses of the extra photos taken for THIS primary photo,
+    oldest first (photo 2, photo 3). Extras uploaded for an earlier primary
+    (the user later chose a different main photo) are not included."""
+    images = (
+        db.query(RoomImage)
+        .filter_by(session_id=primary.image.session_id)
+        .order_by(RoomImage.created_at.asc())
+        .all()
+    )
+    return [
+        img.analyses[-1] for img in images
+        if is_extra_view(img) and img.quality_flags.get("primary_image_id") == primary.image_id and img.analyses
+    ]
+
+
+def merge_style_predictions(predictions: list) -> tuple[str, float, list[dict]]:
+    """The style evidence of several photos of one room: each prediction's
+    full probability vector (its top style plus `alternatives`), averaged.
+    Returns (style, probability, other styles ranked)."""
+    vectors = [
+        {p.predicted_style: p.confidence, **{a["style"]: a["confidence"] for a in p.alternatives}} for p in predictions
+    ]
+    styles = set().union(*vectors)
+    average = {s: sum(v.get(s, 0.0) for v in vectors) / len(vectors) for s in styles}
+    ranked = sorted(average.items(), key=lambda kv: kv[1], reverse=True)
+    return ranked[0][0], ranked[0][1], [{"style": s, "confidence": round(c, 4)} for s, c in ranked[1:]]
+
+
+def merged_reservation_counts(primary_objects: list, extra_objects: list[list]) -> dict[str, int]:
+    """How many pieces of each mapped furniture class to reserve floor area
+    for, across photos of one room. The same sofa seen from two angles is one
+    sofa, so a class counts as many as the MOST seen in any single photo; the
+    primary's user-confirmed pieces are already placed exactly (see
+    load_room_model_from_db) and are subtracted so nothing is double-counted.
+    ponytail: max-per-photo can undercount (two chairs, each only visible in
+    a different photo, count as one); upgrade path is cross-photo matching."""
+    def confident(objects):
+        counts: dict[str, int] = {}
+        for o in objects:
+            if (
+                o.source == DetectionSource.REAL_DETECTION and o.confidence >= RESERVATION_CONFIDENCE_THRESHOLD
+                and o.class_label in DETECTION_TO_CATALOG_CATEGORY
+            ):
+                counts[o.class_label] = counts.get(o.class_label, 0) + 1
+        return counts
+
+    per_photo = [confident(primary_objects)] + [confident(objs) for objs in extra_objects]
+    confirmed = confident([o for o in primary_objects if getattr(o, "confirmed_width_cm", None) is not None])
+    classes = set().union(*per_photo)
+    merged = {c: max(p.get(c, 0) for p in per_photo) - confirmed.get(c, 0) for c in classes}
+    return {c: n for c, n in merged.items() if n > 0}
+
+
+@dataclass
+class ViewsSummary:
+    photo_count: int
+    predicted_style: str | None
+    style_confidence: float
+    style_alternatives: list[dict]
+    free_space_ratio: float | None
+    extras: list  # extra-view RoomAnalysis rows, photo 2 first
+
+
+def summarize_views(db: Session, primary: RoomAnalysis) -> ViewsSummary:
+    """The primary photo's analysis combined with its extra views. With no
+    extra views this is exactly the primary's own stored values."""
+    style = primary.style_predictions[-1] if primary.style_predictions else None
+    is_fixture = bool(primary.model_versions and primary.model_versions.get("source") == "fixture")
+    extras = [] if is_fixture else extra_view_analyses(db, primary)
+    if not extras:
+        return ViewsSummary(
+            1, style.predicted_style if style else None, style.confidence if style else 0.0,
+            style.alternatives if style else [], primary.free_space_ratio, [],
+        )
+
+    predictions = [a.style_predictions[-1] for a in [primary, *extras] if a.style_predictions]
+    predicted, confidence, alternatives = merge_style_predictions(predictions) if predictions else (None, 0.0, [])
+
+    free_space = primary.free_space_ratio
+    if primary.room_width_cm and primary.room_length_cm:
+        counts = merged_reservation_counts(primary.detected_objects, [a.detected_objects for a in extras])
+        reserved = sum(
+            n * (_mean_catalog_footprint_cm2(db, DETECTION_TO_CATALOG_CATEGORY[c]) or 0.0) for c, n in counts.items()
+        )
+        free_space = _free_space_ratio(primary.room_width_cm * primary.room_length_cm, reserved)
+    return ViewsSummary(1 + len(extras), predicted, confidence, alternatives, free_space, extras)
 
 
 class UnconfirmableDetectionError(ValueError):
@@ -334,22 +451,23 @@ def load_room_model_from_db(db: Session, analysis: RoomAnalysis, room_type: str)
                 )
             )
 
+    # Extra photos of the same room (2026-11-11) refine the style and the
+    # free-space estimate; with none, these are the primary's stored values.
+    views = summarize_views(db, analysis)
     room = RoomModel(
         room_type=room_type,
         width_cm=analysis.room_width_cm,
         length_cm=analysis.room_length_cm,
         openings=openings,
         existing_furniture=furniture,
-        free_space_ratio=analysis.free_space_ratio,
+        free_space_ratio=views.free_space_ratio,
     )
-
-    style_pred = analysis.style_predictions[-1] if analysis.style_predictions else None
     is_fixture = analysis.model_versions is not None and analysis.model_versions.get("source") == "fixture"
 
     return LoadedAnalysis(
         room=room,
-        predicted_style=style_pred.predicted_style if style_pred else room_type,
-        style_confidence=style_pred.confidence if style_pred else 0.0,
-        style_alternatives=style_pred.alternatives if style_pred else [],
+        predicted_style=views.predicted_style or room_type,
+        style_confidence=views.style_confidence,
+        style_alternatives=views.style_alternatives,
         is_fixture=is_fixture,
     )

@@ -2,22 +2,34 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, API_BASE, ApiError } from "../api/client";
 import { RecommendationCard } from "../components/RecommendationCard";
+import { BudgetVariants, ShoppingList } from "../components/ShoppingList";
 import { FloorPlanView } from "../components/FloorPlanView";
 import { FloorPlanEditor } from "../components/FloorPlanEditor";
 import { FeedbackBox } from "../components/FeedbackBox";
 import { DetectedObjectsPanel } from "../components/DetectedObjectsPanel";
 import { JobProgress } from "../components/JobProgress";
 import { Skeleton } from "../components/Skeleton";
+import { Icon, type IconName } from "../components/Icon";
+import { STATUS_LABEL, formatMoney, roomLabel } from "../components/roomTypes";
 import type { DesignSession, Job, Layout, Recommendation, StyleResult } from "../api/types";
 
-type Tab = "recommendations" | "layout" | "feedback";
-const TABS: { key: Tab; label: string }[] = [
-  { key: "recommendations", label: "Recommendations" },
-  { key: "layout", label: "Layout" },
-  { key: "feedback", label: "Feedback" },
+type Tab = "recommendations" | "shopping" | "layout" | "feedback";
+const TABS: { key: Tab; label: string; icon: IconName }[] = [
+  { key: "recommendations", label: "Recommendations", icon: "sparkle" },
+  { key: "shopping", label: "Shopping list", icon: "cart" },
+  { key: "layout", label: "Layout", icon: "grid" },
+  { key: "feedback", label: "Feedback", icon: "chat" },
 ];
 
 type LayoutScoreKey = "space_utilization" | "accessibility" | "movement_flow" | "visual_balance" | "functionality";
+const CONSTRAINT_LABELS: Record<string, string> = {
+  no_overlap: "No overlap",
+  within_bounds: "Inside the walls",
+  door_clear: "Door swing clear",
+  window_not_blocked: "Window not blocked",
+  all_items_reachable: "Every item reachable",
+};
+
 const LAYOUT_SCORE_ITEMS: { key: LayoutScoreKey; label: string }[] = [
   { key: "space_utilization", label: "Space utilization" },
   { key: "accessibility", label: "Accessibility" },
@@ -132,18 +144,38 @@ export function DesignDetailPage() {
     }
   }
 
+  function handleTabKey(e: React.KeyboardEvent<HTMLButtonElement>) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const keys = TABS.map((t) => t.key);
+    const i = keys.indexOf(activeTab);
+    const next =
+      e.key === "Home" ? 0 : e.key === "End" ? keys.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + keys.length) % keys.length;
+    setActiveTab(keys[next]);
+    document.getElementById(`tab-${keys[next]}`)?.focus();
+  }
+
   if (notFound) {
     return (
       <div className="design-detail-page">
-        <p>This design could not be found.</p>
-        <Link to="/dashboard">Back to dashboard</Link>
+        <div className="empty-state">
+          <div className="empty-state__icon">
+            <Icon name="alert" size={26} />
+          </div>
+          <h2>This design could not be found</h2>
+          <p>It may have been deleted, or it belongs to another account.</p>
+          <Link to="/dashboard" className="button-primary">
+            <Icon name="arrow-left" size={16} />
+            Back to your designs
+          </Link>
+        </div>
       </div>
     );
   }
 
   if (!session) {
     return (
-      <div className="design-detail-page">
+      <div className="design-detail-page" aria-busy="true">
         <Skeleton className="skeleton--title" />
         <Skeleton className="skeleton--line" />
         <Skeleton className="skeleton--block" />
@@ -154,56 +186,77 @@ export function DesignDetailPage() {
 
   const isSampleRoom = recommendation?.is_sample_room ?? layout?.is_sample_room ?? false;
   // /samples/... is a frontend-relative static asset (same origin, no
-  // prefix needed); /api/... is backend-relative and needs API_BASE — same
-  // origin-mismatch reasoning as the visualization image above.
+  // prefix needed); /api/... is backend-relative and needs API_BASE.
   const originalPhotoUrl = styleResult?.original_photo_url;
   const originalPhotoSrc = originalPhotoUrl
     ? originalPhotoUrl.startsWith("/api/")
       ? `${API_BASE}${originalPhotoUrl}`
       : originalPhotoUrl
     : null;
+  // image_url is backend-relative (e.g. /api/sessions/.../image): the dev
+  // server (5173) and Flask (5000) are different origins, so it needs API_BASE.
+  const vizSrc = layout?.visualization ? `${API_BASE}${layout.visualization.image_url}` : null;
+  const beforeLabel = isSampleRoom ? "Sample room photo" : "Your photo";
+  const title = session.title ?? `${roomLabel(session.room_type)} design`;
 
   return (
     <div className="design-detail-page">
       <div className="design-detail-page__toolbar design-detail-page__no-print">
-        <Link to="/dashboard">&larr; Back to dashboard</Link>
+        <Link to="/dashboard" className="link-back">
+          <Icon name="arrow-left" size={16} />
+          Your designs
+        </Link>
+      </div>
+
+      <div className="detail-head">
+        <div>
+          <h1>{title}</h1>
+          <div className="detail-head__meta">
+            <span className={`badge badge--${session.status}`}>{STATUS_LABEL[session.status]}</span>
+            {session.preferred_style && <span className="badge badge--plain">{session.preferred_style}</span>}
+            {session.budget != null && (
+              <span className="badge badge--plain num">Budget {formatMoney(session.currency, session.budget)}</span>
+            )}
+          </div>
+        </div>
         {session.status === "ready" && (
-          <button type="button" onClick={handleDownloadReport} disabled={downloadingReport}>
-            {downloadingReport ? "Preparing report…" : "Download Report (PDF)"}
-          </button>
+          <div className="page-head__actions design-detail-page__no-print">
+            <button type="button" className="button-secondary" onClick={handleDownloadReport} disabled={downloadingReport}>
+              <Icon name="download" size={16} />
+              {downloadingReport ? "Preparing report…" : "Download PDF report"}
+            </button>
+          </div>
         )}
       </div>
-      {reportError && <div className="auth-form__error design-detail-page__no-print">{reportError}</div>}
-      <h1>{session.title ?? session.room_type ?? `Design #${session.id}`}</h1>
-      <p>
-        Status: <strong>{session.status}</strong>
-        {session.preferred_style && <> · Style: {session.preferred_style}</>}
-        {session.budget != null && (
-          <>
-            {" "}
-            · Budget: {session.currency} {session.budget.toLocaleString()}
-          </>
-        )}
-      </p>
+      {reportError && (
+        <div className="auth-form__error design-detail-page__no-print" role="alert">
+          <Icon name="alert" size={16} />
+          {reportError}
+        </div>
+      )}
 
       {isSampleRoom && (
         <div className="sample-room-badge">
-          Sample room — this design used demo analysis data, not a real analyzed photo (see decision D022).
+          <Icon name="info" size={16} />
+          <span>Sample room: this design used labelled demo data, not a real analysed photo (decision D022).</span>
         </div>
       )}
 
       {!isSampleRoom && recommendation && (
         <div className="sample-room-badge">
-          Real photo, user-provided dimensions (decision D004) — style recognition and furniture/
-          architectural detection are both real (see below). Confident furniture detections reduced the
-          estimated free space used for these recommendations, but nothing detected is placed at a specific
-          spot in the layout — a single photo can't measure exact positions.
+          <Icon name="info" size={16} />
+          <span>
+            Real photo with dimensions you entered (decision D004). Style recognition and furniture detection are
+            both real. Confident detections reduced the estimated free space, but nothing detected is placed at an
+            exact spot: one photo can't measure positions.
+          </span>
         </div>
       )}
 
       {styleResult && (
         <DetectedObjectsPanel
           detected={styleResult.detected_objects}
+          photoCount={styleResult.photo_count}
           sessionId={sessionId}
           roomWidthCm={styleResult.room_width_cm}
           roomLengthCm={styleResult.room_length_cm}
@@ -212,176 +265,243 @@ export function DesignDetailPage() {
       )}
 
       {regeneratingJobId !== null && (
-        <div className="wizard-step__honesty-note">
+        <div className="surface" style={{ padding: 24, margin: "16px 0" }}>
           <p>Regenerating this design around the confirmed item…</p>
           <JobProgress jobId={regeneratingJobId} onDone={handleRegenerateDone} />
         </div>
       )}
 
       {session.status !== "ready" && (
-        <p className="wizard-step__honesty-note">
-          No design has been generated for this session yet.{" "}
-          <Link to="/designs/new">Start a new design</Link> to see the full pipeline.
-        </p>
+        <div className="empty-state" style={{ marginTop: 24 }}>
+          <div className="empty-state__icon">
+            <Icon name="layers" size={26} />
+          </div>
+          <h2>No design generated yet</h2>
+          <p>This session stopped before recommendations were generated.</p>
+          <Link to="/designs/new" className="button-primary">
+            <Icon name="plus" size={16} />
+            Start a new design
+          </Link>
+        </div>
       )}
 
       {session.status === "ready" && recommendation && (
         <>
-          <div className="tabs design-detail-page__no-print" role="tablist">
-            {TABS.map(({ key, label }) => (
+          <div className="tabs design-detail-page__no-print" role="tablist" aria-label="Design sections">
+            {TABS.map(({ key, label, icon }) => (
               <button
                 key={key}
+                id={`tab-${key}`}
                 type="button"
                 role="tab"
                 aria-selected={activeTab === key}
+                aria-controls={`panel-${key}`}
+                tabIndex={activeTab === key ? 0 : -1}
                 className={`tabs__tab${activeTab === key ? " tabs__tab--active" : ""}`}
                 onClick={() => setActiveTab(key)}
+                onKeyDown={handleTabKey}
               >
+                <Icon name={icon} size={16} />
                 {label}
               </button>
             ))}
           </div>
 
           {activeTab === "recommendations" && (
-            <div className="design-detail-page__panel">
-              <h2>Recommendations</h2>
-              <p>
-                Total: {recommendation.budget ? session.currency : ""}{" "}
-                {recommendation.total_cost.toLocaleString()} of {session.currency}{" "}
-                {recommendation.budget.toLocaleString()} budget —{" "}
-                <strong className={recommendation.within_budget ? "within-budget" : "over-budget"}>
-                  {recommendation.within_budget ? "within budget" : "over budget"}
-                </strong>
-                {" · iteration "}
-                {recommendation.iteration}
-                {recommendation.iteration > 1 && (
-                  <span className="design-detail-page__no-print">
-                    {" · "}
-                    <Link to={`/designs/${sessionId}/compare`}>Compare with a previous iteration</Link>
-                  </span>
-                )}
-              </p>
+            <section id="panel-recommendations" role="tabpanel" aria-labelledby="tab-recommendations" className="design-detail-page__panel">
+              <div className="stat-row">
+                <div className="stat">
+                  <div className="stat__label">Total cost</div>
+                  <div className="stat__value num">{formatMoney(session.currency, recommendation.total_cost)}</div>
+                  <div className="stat__sub">
+                    of <span className="num">{formatMoney(session.currency, recommendation.budget)}</span> budget
+                  </div>
+                </div>
+                <div className="stat">
+                  <div className="stat__label">Budget</div>
+                  <div className={`stat__value ${recommendation.within_budget ? "within-budget" : "over-budget"}`}>
+                    {recommendation.within_budget ? "Within budget" : "Over budget"}
+                  </div>
+                  <div className="stat__sub">
+                    {recommendation.within_budget
+                      ? <><span className="num">{formatMoney(session.currency, recommendation.budget - recommendation.total_cost)}</span> left</>
+                      : <><span className="num">{formatMoney(session.currency, recommendation.total_cost - recommendation.budget)}</span> over</>}
+                  </div>
+                </div>
+                <div className="stat">
+                  <div className="stat__label">Iteration</div>
+                  <div className="stat__value num">{recommendation.iteration}</div>
+                  <div className="stat__sub">
+                    {recommendation.iteration > 1 ? (
+                      <Link to={`/designs/${sessionId}/compare`} className="design-detail-page__no-print">
+                        Compare with an earlier one
+                      </Link>
+                    ) : (
+                      "Refine it in the Feedback tab"
+                    )}
+                  </div>
+                </div>
+              </div>
+              <h2 className="visually-hidden">Recommendations</h2>
               <div className="recommendation-list">
-                {recommendation.items.map((item) => (
-                  <RecommendationCard key={item.id} item={item} />
+                {recommendation.items.map((item, i) => (
+                  <RecommendationCard key={item.id} item={item} index={i} />
                 ))}
               </div>
-            </div>
+            </section>
+          )}
+
+          {activeTab === "shopping" && (
+            <section id="panel-shopping" role="tabpanel" aria-labelledby="tab-shopping" className="design-detail-page__panel">
+              <h2 className="visually-hidden">Shopping list</h2>
+              <ShoppingList recommendation={recommendation} currency={session.currency} title={title} />
+              <BudgetVariants sessionId={sessionId} currency={session.currency} onApplied={load} />
+            </section>
           )}
 
           {activeTab === "layout" && layout && (
-            <div className="design-detail-page__panel">
-              <h2>Layout</h2>
-              <p>
-                Layout score: <strong>{layout.layout_score.toFixed(3)}</strong> ({layout.algorithm},{" "}
-                {layout.iterations} iterations)
-              </p>
-              <div className="layout-score-breakdown">
-                {LAYOUT_SCORE_ITEMS.map(({ key, label }) => (
-                  <div key={key} className="score-bar">
-                    <span>{label}</span>
-                    <div className="score-bar__track">
-                      <div
-                        className="score-bar__fill"
-                        style={{ width: `${(layout.score_breakdown[key] ?? 0) * 100}%` }}
-                      />
+            <section id="panel-layout" role="tabpanel" aria-labelledby="tab-layout" className="design-detail-page__panel">
+              <h2 className="visually-hidden">Layout</h2>
+              <div className="layout-grid">
+                <div className="floorplan-frame">
+                  <div className="floorplan-frame__head">
+                    <h3>Floor plan</h3>
+                    {layout.room && (
+                      <button
+                        type="button"
+                        className="floorplan-editor__toggle button-secondary design-detail-page__no-print"
+                        onClick={() => setEditingLayout((v) => !v)}
+                        aria-pressed={editingLayout}
+                      >
+                        {editingLayout ? "Done editing" : "Adjust manually"}
+                      </button>
+                    )}
+                  </div>
+                  {editingLayout && layout.room ? (
+                    <FloorPlanEditor sessionId={sessionId} layout={layout} onUpdated={setLayout} />
+                  ) : (
+                    layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} />
+                  )}
+                </div>
+
+                <div className="layout-side">
+                  <div className="layout-score">
+                    <span className="stat__label">Layout score</span>
+                    <div className="layout-score__value num">{layout.layout_score.toFixed(3)}</div>
+                    <span className="stat__sub">
+                      {layout.algorithm.replace(/_/g, " ")}, <span className="num">{layout.iterations}</span> iterations
+                    </span>
+                    <div className="layout-score-breakdown">
+                      {LAYOUT_SCORE_ITEMS.map(({ key, label }) => {
+                        const value = layout.score_breakdown[key] ?? 0;
+                        return (
+                          <div key={key} className="score-bar">
+                            <span>{label}</span>
+                            <div className="score-bar__track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value}>
+                              <div className="score-bar__fill" style={{ width: `${value * 100}%` }} />
+                            </div>
+                            <span className="score-bar__value">{value.toFixed(2)}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                ))}
-              </div>
-              <div className="constraints-list">
-                {Object.entries(layout.constraints_satisfied).map(([key, ok]) => (
-                  <span key={key} className={ok ? "constraint-ok" : "constraint-fail"}>
-                    <span aria-hidden="true">{ok ? "✓" : "✗"}</span> {key.replace(/_/g, " ")}
-                    {!ok && <span className="visually-hidden"> (not satisfied)</span>}
-                  </span>
-                ))}
+                  <ul className="constraints-list" aria-label="Placement checks">
+                    {Object.entries(layout.constraints_satisfied).map(([key, ok]) => (
+                      <li key={key} className={ok ? "constraint-ok" : "constraint-fail"}>
+                        <Icon name={ok ? "check" : "x"} size={16} />
+                        {CONSTRAINT_LABELS[key] ?? key.replace(/_/g, " ")}
+                        <span className="visually-hidden">{ok ? " (passed)" : " (not satisfied)"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
 
-              {editingLayout && layout.room ? (
-                <FloorPlanEditor sessionId={sessionId} layout={layout} onUpdated={setLayout} />
-              ) : (
-                layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} />
-              )}
-              {layout.room && (
-                <button
-                  type="button"
-                  className="floorplan-editor__toggle button-secondary"
-                  onClick={() => setEditingLayout((v) => !v)}
-                >
-                  {editingLayout ? "Done editing" : "Adjust layout manually"}
-                </button>
-              )}
-
-              {(originalPhotoSrc || layout.visualization) && (
-                <div className="before-after">
-                  {originalPhotoSrc && (
-                    <div className="before-after__panel">
-                      <h3>{isSampleRoom ? "Sample room photo" : "Your uploaded photo"}</h3>
-                      <img src={originalPhotoSrc} alt="Uploaded room" />
-                    </div>
-                  )}
-                  {layout.visualization && (
-                    <div className="before-after__panel">
-                      <h3>Generated visualization</h3>
-                      {/* image_url is backend-relative (e.g. /api/sessions/.../image) —
-                          needs API_BASE since the frontend dev server (5173) and the
-                          Flask backend (5000) are different origins; a bare <img>
-                          src would resolve against 5173 and 404. Found via a real
-                          browser walkthrough (2026-09-08), not caught by any prior
-                          API-level test, since curl always targeted the backend
-                          directly. */}
-                      <img src={`${API_BASE}${layout.visualization.image_url}`} alt="Generated visualization" />
+              <div className="viz-section">
+                <div className="viz-section__head">
+                  <div>
+                    <h3>Before and after</h3>
+                    <p>{vizSrc ? "Your room as photographed, and redesigned." : "Your room as photographed."}</p>
+                  </div>
+                  {(layout.visualization || originalPhotoSrc) && (
+                    <div className="design-detail-page__no-print">
+                      {retryingVisualizationJobId !== null ? (
+                        <div style={{ minWidth: 260 }}>
+                          <JobProgress
+                            jobId={retryingVisualizationJobId}
+                            onDone={handleRetryVisualizationDone}
+                            onError={handleRetryVisualizationError}
+                          />
+                        </div>
+                      ) : (
+                        <button type="button" className="button-secondary" onClick={handleRetryVisualization}>
+                          <Icon name={layout.visualization ? "refresh" : "image"} size={16} />
+                          {layout.visualization ? "Try another image" : "Create image"}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-              {layout.visualization ? (
-                <p className="wizard-step__honesty-note">
-                  {layout.visualization.structure_preserving
-                    ? "This image was generated by editing your actual room photo, and automatically checked for structural similarity to it, so its structure (walls, windows, doors) is a close match. It is still an artistic impression guided by the layout above, not a guaranteed pixel-accurate depiction — the floor plan remains the authoritative record."
-                    : layout.visualization.structure_similarity !== null
-                      ? `This image was generated by editing your actual room photo, but it came out too different from your original room to confidently call its structure preserved — treat it as a loose artistic impression only. The floor plan above is the authoritative layout.`
-                      : `This image was generated by ${layout.visualization.provider}, which does not perform structure-preserving editing — it may not accurately reflect this room's real walls, windows, or doors. The floor plan above is the authoritative layout.`}
-                </p>
-              ) : null}
+                {retryVisualizationError && (
+                  <div className="auth-form__error" role="alert">
+                    <Icon name="alert" size={16} />
+                    {retryVisualizationError}
+                  </div>
+                )}
 
-              {layout.visualization && (
-                <div className="design-detail-page__no-print">
-                  {retryingVisualizationJobId !== null ? (
-                    <JobProgress
-                      jobId={retryingVisualizationJobId}
-                      onDone={handleRetryVisualizationDone}
-                      onError={handleRetryVisualizationError}
-                    />
-                  ) : (
-                    <button type="button" className="button-secondary" onClick={handleRetryVisualization}>
-                      Don&rsquo;t like this image? Try again
-                    </button>
-                  )}
-                  {retryVisualizationError && <p className="auth-form__error">{retryVisualizationError}</p>}
-                </div>
-              )}
+                {(originalPhotoSrc || vizSrc) && (
+                  <div className="before-after">
+                    {originalPhotoSrc && (
+                      <figure className="before-after__panel">
+                        <figcaption>Before</figcaption>
+                        <img src={originalPhotoSrc} alt={`${beforeLabel}, before the redesign`} />
+                      </figure>
+                    )}
+                    {vizSrc && (
+                      <figure className="before-after__panel">
+                        <figcaption>After</figcaption>
+                        <img src={vizSrc} alt="The room after the redesign" />
+                      </figure>
+                    )}
+                  </div>
+                )}
 
-              {!layout.visualization && (
-                <p className="wizard-step__honesty-note">
-                  No photorealistic visualization is available for this design (no image-generation provider is
-                  currently configured). The floor plan above is the precise, always-available record of the
-                  computed layout.
-                </p>
-              )}
-            </div>
+                {layout.visualization ? (
+                  <div className="wizard-step__honesty-note">
+                    <Icon name="info" size={16} />
+                    <span>
+                      {layout.visualization.provider.endsWith("(masked)")
+                        ? "This is your room photo, edited in place. Wherever the new image still matches your room, the pixels are your original photo's own; only what the new furniture changed was repainted. The new pieces, and anything right around them, are an artistic impression; the floor plan is the exact record."
+                        : layout.visualization.structure_preserving
+                        ? "This image edits your actual room photo and passed an automatic structural-similarity check, so its walls, windows and doors closely match. It is still an artistic impression; the floor plan is the exact record."
+                        : layout.visualization.structure_similarity !== null
+                          ? "This image edits your actual room photo, but it came out too different from your room to call its structure preserved. Treat it as a loose impression only; the floor plan is the exact record."
+                          : `This image was generated by ${layout.visualization.provider}, which does not edit your photo, so it may not match your room's walls, windows or doors. The floor plan is the exact record.`}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="wizard-step__honesty-note">
+                    <Icon name="info" size={16} />
+                    <span>
+                      No redesigned photo has been made for this design yet, or the last attempt failed. Use
+                      "Create image" to make one; the floor plan above is the exact, always-available record of the layout.
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
           )}
 
           {activeTab === "feedback" && (
-            <div className="design-detail-page__panel design-detail-page__no-print">
+            <section id="panel-feedback" role="tabpanel" aria-labelledby="tab-feedback" className="design-detail-page__panel design-detail-page__no-print">
               <FeedbackBox
                 sessionId={sessionId}
                 onRefined={load}
                 items={recommendation.items}
                 currency={session.currency}
               />
-            </div>
+            </section>
           )}
         </>
       )}

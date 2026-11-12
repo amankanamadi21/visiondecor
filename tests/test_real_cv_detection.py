@@ -240,3 +240,138 @@ def test_style_response_exposes_a_plain_language_room_condition(client, csrf_hea
     assert style["free_space_ratio"] is not None  # this fixture photo has a confident, mapped detection
     assert isinstance(style["room_condition"], str) and len(style["room_condition"]) > 0
     assert "estimated" in style["room_condition"].lower()  # real photo -> worded as an estimate, not a fact
+
+
+# --- "does this overlap a door/window in the photo" findings (2026-11-09) ---
+
+
+@requires_dataset
+def test_style_response_always_includes_a_findings_list_for_a_real_photo(client, csrf_headers):
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers)
+
+    with open(REAL_PHOTO, "rb") as f:
+        photo_bytes = f.read()
+    data = {
+        "image": (io.BytesIO(photo_bytes), "room.jpg", "image/jpeg"),
+        "room_width_cm": "400", "room_length_cm": "500",
+    }
+    resp = client.post(
+        f"/api/sessions/{session_id}/image", data=data, content_type="multipart/form-data",
+        headers=csrf_headers(),
+    )
+    job = _poll_job_to_terminal(client, resp.json["style_job_id"])
+    assert job["status"] == "done", job
+
+    detected = client.get(f"/api/sessions/{session_id}/style").json["detected_objects"]
+    assert isinstance(detected["findings"], list)
+
+
+def test_sample_room_findings_are_always_empty(client, app, csrf_headers):
+    """Fixture rows use an unrelated cm-based bbox schema (wall/position_cm)
+    — the findings heuristic must never run on them (it would either crash
+    on a KeyError or produce nonsense from mismatched coordinate systems)."""
+    from ai.room_analysis.fixtures import get_fixture
+    from ai.room_analysis.db_adapter import persist_fixture
+    from backend.db import get_engine
+
+    _register_and_login(client)
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+
+    with app.app_context():
+        with Session(get_engine()) as db:
+            persist_fixture(db, session_id, get_fixture("bedroom_small_scandinavian"))
+
+    detected = client.get(f"/api/sessions/{session_id}/style").json["detected_objects"]
+    assert detected["source"] == "fixture_ground_truth"
+    assert detected["findings"] == []
+
+
+def test_blocking_finding_appears_end_to_end_for_an_overlapping_detection(client, app, csrf_headers):
+    """Controlled, non-flaky version of the real-photo test above — directly
+    persists a REAL_DETECTION bed box fully inside a REAL_SEGMENTATION
+    window box, and confirms the heuristic surfaces through the real API
+    response, not just the pure function in isolation."""
+    from backend.models.room import DetectedObject, DetectionSource, RoomAnalysis, RoomImage
+    from backend.models.style import StylePrediction
+
+    _register_and_login(client, email="findings@example.com")
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+
+    with app.app_context():
+        with Session(get_engine()) as db:
+            room_image = RoomImage(session_id=session_id, original_path="/tmp/does-not-exist.jpg", file_hash="h")
+            db.add(room_image)
+            db.flush()
+            analysis = RoomAnalysis(
+                image_id=room_image.id, floor_polygon=None, free_space_ratio=None,
+                room_width_cm=None, room_length_cm=None, model_versions={"source": "real_upload"},
+            )
+            db.add(analysis)
+            db.flush()
+            db.add(
+                StylePrediction(
+                    analysis_id=analysis.id, predicted_style="Modern", confidence=0.8,
+                    alternatives=[], model_name="test", abstained=False,
+                )
+            )
+            db.add(
+                DetectedObject(
+                    analysis_id=analysis.id, class_label="bed", confidence=0.9,
+                    source=DetectionSource.REAL_DETECTION, bbox={"x": 10, "y": 10, "w": 50, "h": 50},
+                )
+            )
+            db.add(
+                DetectedObject(
+                    analysis_id=analysis.id, class_label="window", confidence=0.9,
+                    source=DetectionSource.REAL_SEGMENTATION, bbox={"x": 0, "y": 0, "w": 200, "h": 200},
+                )
+            )
+            db.commit()
+
+    detected = client.get(f"/api/sessions/{session_id}/style").json["detected_objects"]
+    assert len(detected["findings"]) == 1
+    assert "bed" in detected["findings"][0]["message"]
+    assert "window" in detected["findings"][0]["message"]
+
+
+# --- furniture category exposure (2026-11-09, upfront room-customization) ---
+
+
+def test_sample_room_furniture_exposes_its_category(client, app, csrf_headers):
+    from ai.room_analysis.fixtures import get_fixture
+    from ai.room_analysis.db_adapter import persist_fixture
+
+    _register_and_login(client, email="category1@example.com")
+    session_id = _create_session(client, csrf_headers, room_type="bedroom")
+
+    with app.app_context():
+        with Session(get_engine()) as db:
+            persist_fixture(db, session_id, get_fixture("bedroom_small_scandinavian"))
+
+    detected = client.get(f"/api/sessions/{session_id}/style").json["detected_objects"]
+    wardrobe = next(item for item in detected["furniture"] if item["label"] == "Old Wardrobe")
+    assert wardrobe["category"] == "cabinet"
+
+
+@requires_dataset
+def test_real_upload_furniture_exposes_its_category(client, csrf_headers):
+    _register_and_login(client, email="category2@example.com")
+    session_id = _create_session(client, csrf_headers)
+
+    with open(REAL_PHOTO, "rb") as f:
+        photo_bytes = f.read()
+    data = {
+        "image": (io.BytesIO(photo_bytes), "room.jpg", "image/jpeg"),
+        "room_width_cm": "400", "room_length_cm": "500",
+    }
+    resp = client.post(
+        f"/api/sessions/{session_id}/image", data=data, content_type="multipart/form-data",
+        headers=csrf_headers(),
+    )
+    job = _poll_job_to_terminal(client, resp.json["style_job_id"])
+    assert job["status"] == "done", job
+
+    detected = client.get(f"/api/sessions/{session_id}/style").json["detected_objects"]
+    couch = next(item for item in detected["furniture"] if item["label"] == "couch")
+    assert couch["category"] == "sofa"

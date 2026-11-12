@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -17,13 +17,35 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    // Focus goes into the dialog on open (the safe choice, Cancel) and back
+    // to whatever opened it on close.
+    const opener = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
     function handleKey(e: KeyboardEvent) {
       if (e.key === "Escape") onCancel();
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>("button");
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     }
     window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      opener?.focus?.();
+    };
   }, [open, onCancel]);
 
   if (!open) return null;
@@ -31,16 +53,18 @@ export function ConfirmDialog({
   return (
     <div className="confirm-dialog__overlay" onClick={onCancel}>
       <div
+        ref={dialogRef}
         className="confirm-dialog"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-message"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 id="confirm-dialog-title">{title}</h2>
-        <p>{message}</p>
+        <p id="confirm-dialog-message">{message}</p>
         <div className="confirm-dialog__actions">
-          <button type="button" className="button-secondary" onClick={onCancel}>
+          <button ref={cancelRef} type="button" className="button-secondary" onClick={onCancel}>
             Cancel
           </button>
           <button type="button" className="button-danger" onClick={onConfirm}>

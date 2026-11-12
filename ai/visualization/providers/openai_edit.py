@@ -31,7 +31,8 @@ from ai.visualization.providers.base import RenderProvider, RenderUnavailableErr
 
 API_URL = "https://api.openai.com/v1/images/edits"
 MODEL_NAME = "gpt-image-1-mini"
-REQUEST_TIMEOUT_S = 90
+REQUEST_TIMEOUT_S = 120
+QUALITY = "medium"
 
 
 class OpenAIImageEditProvider(RenderProvider):
@@ -43,23 +44,41 @@ class OpenAIImageEditProvider(RenderProvider):
             raise RenderUnavailableError("OpenAI provider requires OPENAI_API_KEY.")
         self._api_key = api_key
 
-    def render(self, room_photo_bytes: bytes, prompt: str) -> bytes:
+    # Accepts a mask (ai/visualization/masking.py): only the floor zone is
+    # repainted; render_service pastes the original pixels back elsewhere.
+    supports_mask = True
+
+    def render(self, room_photo_bytes: bytes, prompt: str, mask=None) -> bytes:
         # The edits endpoint requires PNG — converted defensively here
         # rather than risking a wasted paid call on a format-rejection 400
         # (uploads are stored as JPEG).
+        from ai.visualization.masking import api_size_for, openai_inputs
+
         try:
-            image = Image.open(io.BytesIO(room_photo_bytes)).convert("RGBA")
-            png_buffer = io.BytesIO()
-            image.save(png_buffer, format="PNG")
+            if mask is not None:
+                image_png, mask_png, size = openai_inputs(room_photo_bytes, mask)
+                files = {
+                    "image": ("room.png", image_png, "image/png"),
+                    "mask": ("mask.png", mask_png, "image/png"),
+                }
+            else:
+                image = Image.open(io.BytesIO(room_photo_bytes)).convert("RGBA")
+                size = api_size_for(image.size)
+                png_buffer = io.BytesIO()
+                image.save(png_buffer, format="PNG")
+                files = {"image": ("room.png", png_buffer.getvalue(), "image/png")}
         except Exception as exc:  # noqa: BLE001
             raise RenderUnavailableError(f"Could not prepare the photo for OpenAI's edit endpoint: {exc}") from exc
 
+        # 2026-11-11: "medium" (was "low") and the photo's own shape (was a
+        # forced square) — the user asked for an "after" image that reads as a
+        # real photograph of their room. Still the mini model, still one call.
         payload = post_multipart_or_raise(
             "OpenAI",
             API_URL,
             {"Authorization": f"Bearer {self._api_key}"},
-            {"image": ("room.png", png_buffer.getvalue(), "image/png")},
-            {"model": MODEL_NAME, "prompt": prompt, "quality": "low", "size": "1024x1024"},
+            files,
+            {"model": MODEL_NAME, "prompt": prompt, "quality": QUALITY, "size": size},
             REQUEST_TIMEOUT_S,
         )
 

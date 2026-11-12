@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-buttons="arrow" data-motion="" class="m-enter mo-js m-enter-done mo-safe" data-mode="dark" style="--g-kl: 0.702; --g-k: 0.702; --g-kp: 0.234; --g-kd: 0.902;" data-tone="dark" data-moments-ready="1" data-ready="1"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VisionDecor: AI interior design for your real room</title>
+<meta name="description" content="Upload a room photo and its size; VisionDecor recommends real furniture for your style and budget and computes a layout that keeps doors and walkways clear.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VisionDecor: AI interior design for your real room">
+<meta property="og:description" content="Furniture picked for your style and budget, placed by a layout optimiser that checks every move.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#161c1a">
+<!-- <link rel="canonical" href="https://[the project's domain]/"> -->
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&amp;family=JetBrains+Mono:wght@400..500&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="landing-assets/system.css">
+<link rel="stylesheet" href="landing-assets/ui/cards.css">
+<link rel="stylesheet" href="landing-assets/motion/motion.css">
+<link rel="stylesheet" href="landing-assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="landing-assets/layout/layout.css">
+<link rel="stylesheet" href="landing-assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #161c1a; --p-surface: #1f2725; --p-ink: #e3e2da; --p-muted: #8e948d;
+  --p-accent: #9fc7b8; --p-accent-ink: #161c1a; --p-action: #9fc7b8; --p-action-ink: #161c1a;
+  --p-inv-bg: #e3e2da; --p-inv-surface: #d3d2cb; --p-inv-ink: #161c1a; --p-inv-muted: #555a55;
+  --p-inv-accent: #161c1a; --p-inv-accent-ink: #e3e2da; --p-inv-action: #161c1a; --p-inv-action-ink: #e3e2da;
+  --font-display: "Host Grotesk", system-ui, sans-serif;
+  --font-text: "Host Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.04em;
+}
+</style>
+<link rel="stylesheet" href="landing-assets/ui/base.css">
+<link rel="stylesheet" href="landing-assets/ui/window/fragment.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="landing-assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="landing-assets/moments/moments.js">
+<link rel="modulepreload" href="landing-assets/moments/lib.js">
+<link rel="modulepreload" href="landing-assets/moments/letters-assemble/moment.js">
+<!-- page CSS: only what sits inside a visual (the app's own live UI) -->
+<style>
+  /* the hero's window: the real floor plan the optimiser drew for session 95 */
+  .vd-win { display: flex; flex-direction: column; height: 100%; }
+  .vd-win__bar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--u-line); font-size: 13px; color: var(--u-muted); }
+  .vd-win__bar b { color: var(--u-ink); font-weight: 500; }
+  .vd-win__plan { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: #faf8f5; padding: 16px; }
+  .vd-win__plan svg { width: 100%; height: 100%; max-height: 100%; }
+  /* a recommendation row as the app shows it */
+  .vd-rec { padding: 20px 24px; border-bottom: 1px solid var(--u-line); }
+  .vd-rec__head { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+  .vd-rec__head b { font-weight: 500; color: var(--u-ink); }
+  .vd-rec__tag { font-size: 12px; color: var(--u-muted); }
+  .vd-rec__price { font-size: 13px; color: var(--u-ink); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .vd-bars { display: grid; gap: 6px; margin-top: 12px; }
+  .vd-bar { display: grid; grid-template-columns: 96px 1fr 36px; align-items: center; gap: 10px; font-size: 12px; color: var(--u-muted); }
+  .vd-bar i { display: block; height: 6px; border-radius: 3px; background: var(--u-line-2, rgba(127,127,127,.25)); position: relative; overflow: hidden; }
+  .vd-bar i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--u-ink); border-radius: 3px; }
+  .vd-bar--hi i::after { background: var(--u-accent); }
+  .vd-bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; color: var(--u-ink); }
+  .vd-rec__why { font-size: 13px; line-height: 1.5; color: var(--u-muted); margin-top: 12px; }
+  .vd-rec__why code { font-family: var(--font-mono); font-size: 12px; color: var(--u-ink); }
+  .vd-open__head { padding: 16px 24px; border-bottom: 1px solid var(--u-line); display: flex; justify-content: space-between; font-size: 13px; color: var(--u-muted); }
+  .vd-open__head b { color: var(--u-ink); font-weight: 500; }
+  /* the app frame recipe (sections-library.md, app-frame) */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app > .app__pane--list::after { display: none; }
+    .app .ui-win__side { display: none; }
+    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+  /* detection panel, as the app shows it after an upload */
+  .vd-det { padding: 24px; font-size: 13px; color: var(--u-muted); }
+  .vd-det h3 { font-size: 15px; font-weight: 500; color: var(--u-ink); margin: 0 0 12px; }
+  .vd-det__row { margin-top: 12px; }
+  .vd-det__row > b { display: block; font-weight: 500; color: var(--u-ink); margin-bottom: 6px; }
+  .vd-tag { display: inline-block; padding: 3px 10px; margin: 0 6px 6px 0; border: 1px solid var(--u-line); border-radius: 999px; color: var(--u-ink); font-variant-numeric: tabular-nums; }
+  .vd-tag em { font-style: normal; color: var(--u-muted); }
+  .vd-note { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--u-fill, rgba(127,127,127,.12)); color: var(--u-ink); line-height: 1.5; }
+  .vd-note--warn { border-left: 3px solid var(--u-accent); }
+  /* small step screens */
+  .vd-mini { padding: 20px; font-size: 13px; color: var(--u-muted); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: 12px 12px 0 0; margin: 28px 28px 0; height: calc(100% - 28px); box-shadow: var(--u-shadow); overflow: hidden; }
+  .vd-field { margin-top: 10px; }
+  .vd-field b { display: block; font-weight: 500; color: var(--u-ink); margin-bottom: 4px; }
+  .vd-field span { display: block; padding: 8px 10px; border: 1px solid var(--u-line); border-radius: 8px; color: var(--u-ink); }
+  .vd-choice { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--u-line); color: var(--u-ink); }
+  .vd-choice__opts { display: flex; gap: 12px; color: var(--u-muted); }
+  .vd-choice__opts .is-on { color: var(--u-ink); }
+  .vd-choice__opts .is-on::before { content: "\25CF "; color: var(--u-accent); }
+  .vd-checks { list-style: none; margin: 12px 0 0; padding: 0; }
+  .vd-checks li { padding: 6px 0; color: var(--u-ink); border-bottom: 1px solid var(--u-line); }
+  .vd-checks li::before { content: "\2713  "; color: var(--u-accent); }
+  #steps .panel { --p-h: 300px; }
+  #detection .frame--split { background: var(--p-surface); }
+  @media (max-width: 639px) { #steps .panel { --p-h: 220px; } }
+  @media (min-width: 640px) and (max-width: 1279px) { #steps { --h: 2 } }
+  #steps { --hm: 2; }
+  .close__word { font-size: calc(min(100vw - 2 * var(--gut), 1280px) / 6.4); }
+  .vd-rules { list-style: none; margin: var(--s-7) 0 0; padding: 0; max-width: 628px; }
+  .vd-rules li { font-size: var(--t-lead); line-height: 1.5; padding: var(--s-4) 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
+  @media (max-width: 639px) { #statement .mo-la__type { font-size: 88px; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #statement .mo-la__type { font-size: 128px; } }
+  @media (min-width: 640px) and (max-width: 1279px) { #faq { --g-screen: 100svh; } }
+  .close__word { line-height: 1; overflow: visible; }
+  #detection .frame--split { aspect-ratio: auto; height: 700px; padding: 0; display: grid; align-content: center; }
+  @media (max-width: 420px) { .nav__actions .nav__link { display: none; } }
+  @media (max-width: 359px) { .nav__actions { display: none; } }
+  @media (max-width: 639px) { #product .app__pane--open .vd-rec + .vd-rec { display: none; } }
+</style>
+<link rel="stylesheet" href="http://127.0.0.1:5200/landing-assets/moments/letters-assemble/moment.css"></head>
+<body>
+<!-- type: software
+     deal: hero split, nav nav-centre, close close-word, footer footer-dark, rhythm space, buttons arrow, mark initial,
+           palette green-black-bone (Host Grotesk + JetBrains Mono), grounds: #statement plain, #faq bg-band
+     moments: letters-assemble in #statement (marquee-row re-dealt: no real customer words to show) -->
+
+<header class="nav nav--centre" data-m-nav="1">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top"><span class="mark mark--initial" aria-hidden="true">V</span>VisionDecor</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="#product">Product</a></div>
+      <div class="nav__item"><a class="nav__link" href="#detection">Detection</a></div>
+      <div class="nav__item"><a class="nav__link" href="#steps">Steps</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__link" href="/login">Sign in</a>
+      <a class="btn btn--primary" href="/register">Start a design</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--split is-still is-entered" data-enter="" aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>30 real products, 40 design rules</p>
+        <h1 id="hero-h">AI interior design for your real room</h1>
+        <p class="hero__lead">Upload a photo and your room's size. VisionDecor picks furniture for your style and budget, then computes a layout that keeps doors and walkways clear.</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="/register">Start a design<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"></path><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"></path></svg></a>
+          <a class="btn btn--secondary" href="#product">See a recommendation</a>
+        </div>
+      </div>
+      <div class="hero__media span-6 start-7">
+        <div class="ui vd-win" role="img" aria-label="VisionDecor's floor plan for a 300 by 350 cm Scandinavian bedroom: a bed, a pendant lamp and a plant placed around the existing wardrobe, the door and window kept clear">
+          <div class="vd-win__plan">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 54 336 380" font-family="Host Grotesk, sans-serif" aria-hidden="true"><rect x="28" y="68" width="300" height="350" fill="#ffffff" stroke="#2a2622" stroke-width="4"></rect><g stroke="#eee6d8" stroke-width="1"><line x1="78" y1="68" x2="78" y2="418"></line><line x1="128" y1="68" x2="128" y2="418"></line><line x1="178" y1="68" x2="178" y2="418"></line><line x1="228" y1="68" x2="228" y2="418"></line><line x1="278" y1="68" x2="278" y2="418"></line><line x1="28" y1="118" x2="328" y2="118"></line><line x1="28" y1="168" x2="328" y2="168"></line><line x1="28" y1="218" x2="328" y2="218"></line><line x1="28" y1="268" x2="328" y2="268"></line><line x1="28" y1="318" x2="328" y2="318"></line><line x1="28" y1="368" x2="328" y2="368"></line></g><text x="178" y="432" text-anchor="middle" font-size="11" fill="#746c63">300 cm</text><text x="18" y="243" text-anchor="middle" font-size="11" fill="#746c63" transform="rotate(-90 18 243)">350 cm</text><line x1="48" y1="68" x2="128" y2="68" stroke="#b5794a" stroke-width="8" stroke-linecap="round"></line><path d="M 48 68 A 80 80 0 0 1 48 148" fill="none" stroke="#b5794a" stroke-width="1.5" stroke-dasharray="6,4" opacity="0.6"></path><line x1="178" y1="418" x2="298" y2="418" stroke="#5b8fb0" stroke-width="8" stroke-linecap="round"></line><rect x="270.5" y="318" width="55" height="100" fill="#d8cfc0" stroke="#8a7d64" stroke-width="2" rx="4"></rect><text x="298" y="366" text-anchor="middle" font-size="11" fill="#2a2622">Wardrobe</text><rect x="38" y="158.3" width="48.1" height="38.9" fill="#c2e0d9" stroke="#4d8a74" stroke-width="2" rx="4"></rect><text x="62.1" y="181" text-anchor="middle" font-size="11" fill="#2a2622">Plant</text><rect x="48.8" y="197.8" width="204.6" height="165.3" fill="#e0b8b0" stroke="#a06a5c" stroke-width="2" rx="4"></rect><text x="151.1" y="276" text-anchor="middle" font-size="13" fill="#2a2622">NODELAND bed</text><text x="151.1" y="292" text-anchor="middle" font-size="10" fill="#746c63">205 × 165 cm</text><rect x="128.3" y="108.1" width="45" height="45" fill="#f0e2a8" stroke="#a68f2e" stroke-width="2" rx="4"></rect><text x="150.8" y="134" text-anchor="middle" font-size="11" fill="#2a2622">Lamp</text></svg>
+          </div>
+        </div>
+        <div class="ly-float ly-float--tr">
+          <div class="ly-float__row"><span class="ly-live">Layout score</span><span>0.79</span></div>
+          <div class="ly-float__title">All 5 placement checks passed</div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section" id="product" aria-labelledby="product-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 class="span-5" id="product-h">A recommendation, item by item</h2>
+        <div class="span-6 start-7 stack-4">
+          <p>Each pick shows its price and its score on style, colour, budget, space and your past picks, with the design rules it follows.</p>
+          <a class="link" href="#steps">See how a layout is checked</a>
+        </div>
+      </div>
+      <div class="ui app" role="img" aria-label="VisionDecor's design list beside an open bedroom recommendation with three scored items" data-ui-pause-host="">
+        <div class="app__pane app__pane--list" data-ui-loop="">
+          <div class="ui ui-panel ui-win" data-ui="window" data-open="Analysing" data-work="Generating" data-done="Ready">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">VisionDecor <i>/</i> <b>Designs</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg><span class="ui-win__ph">Search</span><span class="ui-kbd">/</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on">All<em>9</em></span>
+                                <span class="ui-win__label">Rooms</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Bedroom</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Study</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>Room</span><span>Detected style</span><span>Status</span><span>Size</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="1">BR</span><span class="ui-win__who">Small Scandinavian bedroom</span><span class="ui-win__sub">Scandinavian · ₹60,000</span><span class="ui-win__st is-done" data-st="">Ready</span><span class="ui-win__age">300×350</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="3">LR</span><span class="ui-win__who">Living room, dated furniture</span><span class="ui-win__sub">Traditional · 62% free</span><span class="ui-win__st is-done" data-st="">Ready</span><span class="ui-win__age">420×520</span></li>
+                  <li class="ui-win__row is-sel" data-row=""><span class="ui-avatar" data-tone="4">ST</span><span class="ui-win__who">Industrial study</span><span class="ui-win__sub">Industrial · 70% free</span><span class="ui-win__st is-work" data-st="">Generating</span><span class="ui-win__age">260×300</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="2">OF</span><span class="ui-win__who">Empty contemporary office</span><span class="ui-win__sub">Contemporary · 95% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">280×320</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="5">BR</span><span class="ui-win__who">Spacious modern bedroom</span><span class="ui-win__sub">Modern · 74% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">380×420</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="3">LR</span><span class="ui-win__who">Sparse minimalist living room</span><span class="ui-win__sub">Minimalist · 88% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">450×480</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="4">ST</span><span class="ui-win__who">Cozy Scandinavian study</span><span class="ui-win__sub">Scandinavian · 80% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">300×340</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="2">OF</span><span class="ui-win__who">Traditional home office</span><span class="ui-win__sub">Traditional · 66% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">320×360</span></li>
+                  <li class="ui-win__row" data-row=""><span class="ui-avatar" data-tone="1">OT</span><span class="ui-win__who">Flexible empty room</span><span class="ui-win__sub">Contemporary · 97% free</span><span class="ui-win__st" data-st="">Analysing</span><span class="ui-win__age">340×380</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open">
+          <div class="vd-open__head"><span><b>Small Scandinavian bedroom</b> · iteration 1</span><span>₹14,788 of ₹60,000, within budget</span></div>
+          <div class="vd-rec">
+            <div class="vd-rec__head"><b>NODELAND Bed Frame</b><span class="vd-rec__tag">Bed · add</span></div>
+            <p class="vd-rec__price">₹10,990</p>
+            <div class="vd-bars">
+              <div class="vd-bar vd-bar--hi"><span>Style match</span><i style="--v:100%"></i><span>1.00</span></div>
+              <div class="vd-bar"><span>Colour match</span><i style="--v:70%"></i><span>0.70</span></div>
+              <div class="vd-bar"><span>Budget fit</span><i style="--v:100%"></i><span>1.00</span></div>
+              <div class="vd-bar"><span>Space fit</span><i style="--v:62.4%"></i><span>0.62</span></div>
+              <div class="vd-bar"><span>Past picks</span><i style="--v:50%"></i><span>0.50</span></div>
+            </div>
+            <p class="vd-rec__why">Matches your Scandinavian preference; within budget (₹10,990 of ₹42,857 allocated). Design rules: <code>ST-06</code> Scandinavian style, <code>RT-03</code> bedroom bed placement.</p>
+          </div>
+          <div class="vd-rec">
+            <div class="vd-rec__head"><b>GULLSUDARE Pendant Lamp Shade</b><span class="vd-rec__tag">Lighting · add</span></div>
+            <p class="vd-rec__price">₹399</p>
+            <div class="vd-bars">
+              <div class="vd-bar"><span>Style match</span><i style="--v:100%"></i><span>1.00</span></div>
+              <div class="vd-bar"><span>Colour match</span><i style="--v:70%"></i><span>0.70</span></div>
+              <div class="vd-bar"><span>Budget fit</span><i style="--v:100%"></i><span>1.00</span></div>
+              <div class="vd-bar"><span>Space fit</span><i style="--v:100%"></i><span>1.00</span></div>
+              <div class="vd-bar"><span>Past picks</span><i style="--v:50%"></i><span>0.50</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="detection" aria-labelledby="detection-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-5">
+          <h2 id="detection-h">Reads your room from one photo</h2>
+          <p class="t-lead">Pretrained YOLOv8 finds the furniture, SegFormer finds walls, windows and doors, and CLIP names the style. Nothing is trained on your photo.</p>
+          <p>Free floor space is an estimate and says so. One photo has no depth, so exact sizes and positions come from you.</p>
+          <a class="link" href="#faq">See what is estimated</a>
+        </div>
+        <div class="frame frame--split span-6 start-7">
+          <div class="ui vd-det" role="img" aria-label="VisionDecor's detection panel for an uploaded living room: furniture and architecture tags with confidence, an estimated 37% free floor space and one warning">
+            <h3>What we found in your photo</h3>
+            <div class="vd-det__row"><b>Furniture</b>
+              <span class="vd-tag">couch <em>67%</em></span><span class="vd-tag">dining table <em>67%</em></span><span class="vd-tag">bowl <em>42%</em></span><span class="vd-tag">chair <em>38%</em></span><span class="vd-tag">chair <em>36%</em></span>
+            </div>
+            <div class="vd-det__row"><b>Architecture</b>
+              <span class="vd-tag">ceiling <em>97%</em></span><span class="vd-tag">floor <em>76%</em></span><span class="vd-tag">window <em>72%</em></span><span class="vd-tag">wall <em>52%</em></span>
+            </div>
+            <p class="vd-note">This room has a moderate amount of an estimated free floor space (37%).</p>
+            <p class="vd-note vd-note--warn">The detected bowl appears to overlap the window in the photo. It may be blocking it.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="steps" aria-labelledby="steps-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="steps-h">From photo to layout in 3 steps</h2></div>
+      <div class="grid">
+        <article class="card card--row card--open span-4 m-nolift">
+          <span class="step-num">1</span>
+          <h3>Upload your room</h3>
+          <p>A photo plus its width and length in centimetres, or one of nine built-in rooms.</p>
+          <div class="panel panel--flush">
+            <div class="ui vd-mini" role="img" aria-label="The upload step: a photo file and the room's width and length">
+              <div class="vd-field"><b>Room photo</b><span>bedroom.jpg</span></div>
+              <div class="vd-field"><b>Width</b><span>300 cm</span></div>
+              <div class="vd-field"><b>Length</b><span>350 cm</span></div>
+            </div>
+          </div>
+        </article>
+        <article class="card card--row card--open span-4 m-nolift">
+          <span class="step-num">2</span>
+          <h3>Choose what stays in the room</h3>
+          <p>Keep your wardrobe or ask for a new one. New items only go where you want them.</p>
+          <div class="panel panel--flush">
+            <div class="ui vd-mini" role="img" aria-label="The furniture step: keep or replace for each kind of furniture found">
+              <div class="vd-choice"><span>Old wardrobe</span><span class="vd-choice__opts"><span class="is-on">Keep it</span><span>Get something new</span></span></div>
+              <div class="vd-choice"><span>Chair ×2</span><span class="vd-choice__opts"><span>Keep it</span><span class="is-on">Get something new</span></span></div>
+              <div class="vd-choice"><span>Fewer new items</span><span class="vd-choice__opts"><span class="is-on">Yes</span></span></div>
+            </div>
+          </div>
+        </article>
+        <article class="card card--row card--open span-4 m-nolift">
+          <span class="step-num">3</span>
+          <h3>Get a checked layout</h3>
+          <p>An optimiser places each item so nothing overlaps and the door and window stay clear.</p>
+          <div class="panel panel--flush">
+            <div class="ui vd-mini" role="img" aria-label="The layout step: five placement checks, all passed">
+              <ul class="vd-checks"><li>No overlap</li><li>Inside the walls</li><li>Door swing clear</li><li>Window not blocked</li><li>Every item reachable</li></ul>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section mo-la is-live" id="statement" data-moment="letters-assemble" aria-labelledby="statement-h" data-moment-mounted="1">
+    <div class="wrap">
+      <h2 class="mo-la__type" id="statement-h" aria-label="Real prices, real scores"><span class="mo-w" aria-hidden="true"><span class="mo-c"><span class="mo-i" style="">R</span></span><span class="mo-c"><span class="mo-i" style="">e</span></span><span class="mo-c"><span class="mo-i" style="">a</span></span><span class="mo-c"><span class="mo-i" style="">l</span></span></span> <span class="mo-w" aria-hidden="true"><span class="mo-c"><span class="mo-i" style="">p</span></span><span class="mo-c"><span class="mo-i" style="">r</span></span><span class="mo-c"><span class="mo-i" style="">i</span></span><span class="mo-c"><span class="mo-i" style="">c</span></span><span class="mo-c"><span class="mo-i" style="">e</span></span><span class="mo-c"><span class="mo-i" style="">s</span></span><span class="mo-c"><span class="mo-i" style="">,</span></span></span> <span class="mo-w" aria-hidden="true"><span class="mo-c"><span class="mo-i" style="">r</span></span><span class="mo-c"><span class="mo-i" style="">e</span></span><span class="mo-c"><span class="mo-i" style="">a</span></span><span class="mo-c"><span class="mo-i" style="">l</span></span></span> <span class="mo-w" aria-hidden="true"><span class="mo-c"><span class="mo-i" style="">s</span></span><span class="mo-c"><span class="mo-i" style="">c</span></span><span class="mo-c"><span class="mo-i" style="">o</span></span><span class="mo-c"><span class="mo-i" style="">r</span></span><span class="mo-c"><span class="mo-i" style="">e</span></span><span class="mo-c"><span class="mo-i" style="">s</span></span></span></h2>
+      <ul class="vd-rules">
+        <li>Prices link to the retailer's product page.</li>
+        <li>Estimates are labelled as estimates.</li>
+        <li>Detections show their confidence.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section bg-band bg-bleed" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5 stack-4">
+          <h2 id="faq-h">Questions</h2>
+          <p>What is measured, what is estimated, and what runs where.</p>
+          <a class="link" href="#contact">Email the team</a>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item"><h3>Is the layout exact?</h3><p>Positions are computed, not guessed: each one passes five placement checks. Room size comes from you, so the result is as exact as your tape measure.</p></div>
+          <div class="faq__item"><h3>Do I need my own photo?</h3><p>No. Nine built-in rooms let you try the whole flow first.</p></div>
+          <div class="faq__item"><h3>Does detection need a GPU?</h3><p>No. Detection, segmentation and style recognition all run pretrained on a CPU. The first upload downloads about 50 MB of model weights.</p></div>
+          <div class="faq__item"><h3>Are the prices real?</h3><p>Yes. Every product links to its retailer's page with the date its price was last checked.</p></div>
+          <div class="faq__item"><h3>Can I keep items in my layout?</h3><p>Yes. Before it recommends anything, you choose keep or replace for each kind of furniture it found.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Plan your room before you buy</h2><p class="t-lead">Free to use. Sign up with an email address.</p></div>
+        <a class="btn btn--primary" href="/register">Start a design<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"></path><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"></path></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">VisionDecor</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top">VisionDecor</a>
+          <p class="footer__lede">Furniture and layouts for the room you have.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="#product">Recommendations</a></li><li><a href="#detection">Detection</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Steps</h3><ul><li><a href="#steps">How it works</a></li><li><a href="#statement">Data we use</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#faq">Answers</a></li><li><a href="mailto:hello@visiondecor.example">Contact</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Account</h3><ul><li><a href="/login">Sign in</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>© 2026 VisionDecor</span>
+        <span>Product names are trademarks of their owners.</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="landing-assets/system.js"></script>
+<script type="module" src="landing-assets/motion/motion.js"></script>
+<script type="module" src="landing-assets/layout/layout.js"></script>
+
+
+</body></html>

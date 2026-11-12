@@ -51,6 +51,7 @@ def create_app(config_override=None) -> Flask:
     from backend.api.auth import bp as auth_bp
     from backend.api.design import bp as design_bp
     from backend.api.feedback import bp as feedback_bp
+    from backend.api.homes import bp as homes_bp
     from backend.api.jobs import bp as jobs_bp
     from backend.api.sessions import bp as sessions_bp
     from backend.api.uploads import bp as uploads_bp
@@ -61,6 +62,7 @@ def create_app(config_override=None) -> Flask:
     app.register_blueprint(jobs_bp)
     app.register_blueprint(design_bp)
     app.register_blueprint(feedback_bp)
+    app.register_blueprint(homes_bp)
 
     @app.get("/api/health")
     def health():

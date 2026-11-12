@@ -83,6 +83,34 @@ def upload_room_image(session_id: int):
             "Provide both room_width_cm and room_length_cm, or neither.", {"field": "room_width_cm"}
         )
 
+    from ai.room_analysis.db_adapter import MAX_EXTRA_VIEWS, is_extra_view
+    from ai.room_analysis.sample_rooms import fixture_for_uploaded_hash
+
+    # Multi-photo rooms (2026-11-11): `extra_view=true` adds another angle of
+    # the room to the design's main (primary) photo. It is analysed like any
+    # upload but only adds evidence (ai/room_analysis/db_adapter.py's
+    # summarize_views); dimensions belong to the main photo.
+    extra_view = request.form.get("extra_view") == "true"
+    fixture_name = fixture_for_uploaded_hash(validated.sha256_hex)
+    same_photo = db.query(RoomImage).filter_by(session_id=session_id, file_hash=validated.sha256_hex).first()
+    primary_image = None
+    if extra_view:
+        if room_width_cm is not None:
+            raise validation_error("Enter the room's dimensions with the main photo, not an extra one.", {"field": "room_width_cm"})
+        if fixture_name is not None:
+            raise validation_error("Sample rooms can't be added as extra photos.", {"field": "image"})
+        if same_photo is not None:
+            raise validation_error("This photo is already part of this design.", {"field": "image"})
+        images = db.query(RoomImage).filter_by(session_id=session_id).order_by(RoomImage.created_at.desc()).all()
+        primary_image = next((img for img in images if not is_extra_view(img)), None)
+        if primary_image is None or primary_image.original_path.startswith("FIXTURE:"):
+            raise validation_error("Upload the main room photo first; sample rooms can't take extra photos.", {"field": "image"})
+        taken = sum(1 for img in images if is_extra_view(img) and img.quality_flags.get("primary_image_id") == primary_image.id)
+        if taken >= MAX_EXTRA_VIEWS:
+            raise validation_error(f"A design can have at most {MAX_EXTRA_VIEWS} extra photos.", {"field": "image"})
+    elif same_photo is not None and is_extra_view(same_photo):
+        raise validation_error("This photo is already added as an extra photo of this design.", {"field": "image"})
+
     user_dir = os.path.join(config.UPLOAD_DIR, str(g.user.id), str(session_id))
     os.makedirs(user_dir, exist_ok=True)
     # Stored as an absolute path — Flask's send_file (used when serving this
@@ -96,13 +124,8 @@ def upload_room_image(session_id: int):
 
     # Dedupe: if this exact (already-cleaned) image was uploaded before for
     # this session, reuse the row instead of creating a duplicate.
-    existing = (
-        db.query(RoomImage)
-        .filter_by(session_id=session_id, file_hash=validated.sha256_hex)
-        .first()
-    )
-    if existing is not None:
-        room_image = existing
+    if same_photo is not None:
+        room_image = same_photo
     else:
         room_image = RoomImage(
             session_id=session_id,
@@ -110,7 +133,7 @@ def upload_room_image(session_id: int):
             width=validated.width,
             height=validated.height,
             file_hash=validated.sha256_hex,
-            quality_flags={},
+            quality_flags={"extra_view": True, "primary_image_id": primary_image.id} if extra_view else {},
         )
         db.add(room_image)
         db.commit()
@@ -120,9 +143,7 @@ def upload_room_image(session_id: int):
     # has one, e.g. from a prior identical upload for this same session).
     from ai.room_analysis.db_adapter import persist_fixture
     from ai.room_analysis.fixtures import get_fixture
-    from ai.room_analysis.sample_rooms import fixture_for_uploaded_hash
 
-    fixture_name = fixture_for_uploaded_hash(validated.sha256_hex)
     if fixture_name is not None and not room_image.analyses:
         persist_fixture(db, session_id, get_fixture(fixture_name))
 

@@ -61,3 +61,49 @@ def test_list_sessions_only_returns_own(client, csrf_headers):
     assert resp.status_code == 200
     assert len(resp.json["sessions"]) == 1
     assert resp.json["sessions"][0]["room_type"] == "study_room"
+
+
+# --- upfront room-customization fields (2026-11-09) ---
+
+
+def test_new_session_has_empty_room_customization_defaults(client, csrf_headers):
+    _register_and_login(client, "alice@example.com")
+    resp = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers())
+    session = resp.json["session"]
+    assert session["keep_categories"] == []
+    assert session["replace_categories"] == []
+    assert session["reduce_crowding"] is False
+
+
+def test_patch_sets_room_customization_fields(client, csrf_headers):
+    _register_and_login(client, "alice@example.com")
+    session_id = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers()).json["session"]["id"]
+
+    resp = client.patch(
+        f"/api/sessions/{session_id}",
+        json={"keep_categories": ["cabinet"], "replace_categories": ["bed"], "reduce_crowding": True},
+        headers=csrf_headers(),
+    )
+    assert resp.status_code == 200
+    session = resp.json["session"]
+    assert session["keep_categories"] == ["cabinet"]
+    assert session["replace_categories"] == ["bed"]
+    assert session["reduce_crowding"] is True
+
+
+def test_patch_rejects_an_unknown_category(client, csrf_headers):
+    _register_and_login(client, "alice@example.com")
+    session_id = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers()).json["session"]["id"]
+
+    resp = client.patch(
+        f"/api/sessions/{session_id}", json={"keep_categories": ["spaceship"]}, headers=csrf_headers()
+    )
+    assert resp.status_code == 400
+
+
+def test_patch_rejects_a_non_boolean_reduce_crowding(client, csrf_headers):
+    _register_and_login(client, "alice@example.com")
+    session_id = client.post("/api/sessions", json={"room_type": "bedroom"}, headers=csrf_headers()).json["session"]["id"]
+
+    resp = client.patch(f"/api/sessions/{session_id}", json={"reduce_crowding": "yes"}, headers=csrf_headers())
+    assert resp.status_code == 400

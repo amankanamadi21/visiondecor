@@ -2445,6 +2445,149 @@ the user's affinity row in the database). Full suite: 213 passed, 3 skipped (one
 unrelated flake in `test_visualization.py` — a cold ML-model-loading timeout, confirmed by rerunning
 it alone, where it passed in 641s).
 
+## Frontend redesign with ui-ux-pro-max — 2026-11-11
+
+**Decision (user-approved plan):** one design system for the app and the landing page. Palette and type come
+from landing.html (green-black #161c1a, sage #9fc7b8, Host Grotesk + JetBrains Mono for figures). The
+ui-ux-pro-max skill's own design-system pick for "interior design" (warm grey + gold, Cinzel/Josefin) was
+shown to the user and not taken; none of its 192 palettes matched the landing direction, so the palette is
+the landing page's, not a skill database match. Style rules taken from the skill: Minimalism/Swiss, 150-300ms
+transitions, staggered list entry, SVG icons only (no emoji), reduced-motion respected, 44px targets, AA contrast.
+
+**What changed (frontend only, no API or backend change):**
+- Tokens rewritten in App.css: dark default plus a light theme (system setting, or the header toggle,
+  saved in localStorage, applied before first paint in index.html).
+- New shared pieces: Icon (one stroke set), AppHeader with nav and theme toggle, AuthLayout (form beside the
+  real session-95 floor plan), BeforeAfterSlider (native range input, keyboard accessible), roomTypes helpers.
+- Screens: split-screen login/register; dashboard card grid with status badges, skeletons and empty state;
+  wizard with a 5-step progress bar, icon room cards, upload drop area, Keep / Get-something-new segmented
+  control, style cards, rupee-prefixed budget; detail page with stat tiles, tab keyboard navigation,
+  redesigned recommendation cards (retailer-photo fallback, score values, cited rule codes), floor plan beside
+  the layout score and placement checks, before/after slider; compare page marks items found in only one design.
+- Routing: "/" sends logged-out visitors to /landing.html; signed-in users still go to /dashboard.
+- Honesty labels kept (sample room, estimated free space, structure-similarity wording). Repeated detection
+  warnings are now shown once with a count.
+
+**Verification:** tsc clean; real-browser walkthrough at 1440 (dark and light), 768 and 390: no horizontal
+overflow, no page errors (only the expected logged-out 401 from /api/auth/me).
+
+**Known, not fixed (backend-owned):** the server-drawn floor plan SVG lets long catalog names overflow their
+boxes. Changing it means editing ai/visualization/floorplan.py, outside this frontend-only task.
+
+## Realistic "after" image: masked edit + paste-back — 2026-11-11
+
+**Decision (user-approved):** keep OpenAI as the renderer, but only let it repaint the lower part of the room;
+every other pixel of the final image is the original photo, composited back. Chosen over raising quality
+alone (the model would still redraw walls and windows) and over a local Stable Diffusion model (CPU-only:
+minutes per image, multi-GB download). Training was ruled out: no before/after room dataset, no GPU.
+
+**What changed:** ai/visualization/masking.py builds the mask from the pretrained SegFormer segmentation:
+the lower band of the room (from just above the visible floor, clamped to 30-50% of the image height) minus
+window, door and ceiling regions. The floor alone was tried first and rejected after measuring real photos:
+furniture hides most of the floor, leaving only 6% and 12% editable. OpenAIImageEditProvider sends the mask,
+matches the photo's shape (1536x1024 / 1024x1536 / 1024x1024) and uses quality "medium" (was "low"; the
+cost-guard test now pins medium on the mini model). render_service composites editing providers' output onto
+the original outside the mask; text-to-image providers are never composited. Prompts now ask the model to
+match the photo's light, shadows, colour temperature and lens. Frontend: before/after side by side with
+"Before"/"After" captions above the images, slider removed.
+
+**Verified live (one paid medium call, session 90):** ceiling, windows, pendant lights and vents are the
+original pixels; the added sofa, rug and table sit in the room's own light. Similarity 0.66, passes the check.
+**Known flaws:** faint seams where pasted-back window pixels meet new furniture (a light patch near the
+window line), and low-resolution source photos stay low-resolution.
+
+## Ghosted/stacked furniture in the "after" image: root cause and fix — 2026-11-11
+
+**Symptoms, in the order the user reported them (session 101):** a new sofa stacked on the old one; half a
+bookshelf kept and half repainted; a new sofa whose back was covered by blurry patches of the original stairs
+and curtain. Each was patched by moving the mask's edge (whole detection boxes, doors always kept, segmented
+objects crossing the band kept whole); each time a different photo or render broke it again.
+
+**Root cause:** the mask is only a hint to gpt-image-1-mini. It redraws the whole frame and puts furniture
+where it likes (a taller sofa, a door 20px narrower). Pasting the original back over a boundary fixed *before*
+generation therefore always cuts whatever the model drew across it, leaving two versions of one object side by
+side. Two follow-up attempts confirmed it: growing the paste-back zone from the changed pixels still cut the
+change at its growth limit (clothes outlines left on the wall), and a hard door lock gave a door with two handles.
+
+**Fix (general, no per-photo rules):** masking.composite now uses the model's frame as the base and restores
+the photo's own pixels only where the two already agree: colour-match the frame to the photo, then restore
+large agreeing areas (≥1% of the image, diff < 28), shrunk before feathering so the soft edge never pulls in
+disagreeing pixels. Original content can never land where the model drew something else, so ghosts and
+duplicates are impossible by construction. Unchanged walls, windows and floor keep the photo's real texture.
+
+**Trade-off (accepted for correctness):** windows and doors are no longer guaranteed to be the original pixels;
+where the model moved one, its version is shown. So `structure_preserving` is back to the measured similarity
+check, no longer automatic for masked images, and the frontend caption says only what is true by construction.
+The raw model frame is now cached beside each composite (`<key>_raw.jpg`), so the paste-back can be re-tuned
+offline without paying for a new render. Verified on one live render of session 101: whole sofa, one door, no
+smudges.
+
+## New features: shopping list, "why this item?", budget variants, style quiz — 2026-11-11
+
+**Decision (user-approved, batch A of 3):** four features that need no schema change and no paid API.
+- **Shopping list** (design page tab): every item with status, real price, retailer link, spend-vs-budget bar,
+  CSV export and print. Uses only stored recommendation data; prices labelled as "checked on date", not live.
+- **"Why this item?"**: the scoring loop already scored every catalog candidate per category; it now stores
+  `candidates_considered` and the `runner_up` (name, price, both totals, and the factor whose weighted difference
+  decided it) inside `score_breakdown` (JSONB, no migration). Older designs have no runner-up and show nothing.
+- **Budget variants**: read-only `GET /api/sessions/<id>/budget-variants` runs the recommender at 0.6x/1x/1.5x the
+  budget (no save, layout or render). Feedback/wizard overrides were moved into one shared helper
+  (`pipeline_stages.recommendation_overrides`) so the 1x variant provably matches generation (tested).
+  **Measured limitation:** with the 30-item catalog the variants often pick the same items, and Saver can go over
+  its budget, because the recommender budgets per category, not against the total. The UI says so plainly.
+  Upgrade path: a total-budget repair step that swaps to cheaper candidates when over.
+- **Style quiz** (wizard, optional): each sample photo carries its full 6-style probability vector from this app's
+  own CLIP classifier (run once, values pinned in `StyleQuiz.tsx`); picked photos are averaged and the top style
+  pre-selected. Hand-written fixture labels were not used (the classifier disagreed with 5 of 9 filenames).
+
+## Multi-photo rooms — 2026-11-11
+
+**Decision (user-approved, batch B, no schema change):** a design keeps one PRIMARY photo (dimensions, the
+"Before" image, the photo every render edits) plus up to 2 extra photos of the same room. An extra is a RoomImage
+with `quality_flags = {"extra_view": true, "primary_image_id": X}`; it gets the normal real style + detection job.
+All "which analysis does this design use" lookups (design API, generate, regenerate, original photo) now go
+through `db_adapter.latest_primary_analysis`, so an extra can never become the measured or rendered photo.
+`summarize_views` merges: style = average of the photos' probability vectors; free space = per class the MOST
+pieces seen in any single photo (one sofa seen twice counts once), minus pieces the user already placed.
+ponytail: max-per-photo undercounts pieces each visible in only one photo; upgrade path is cross-photo matching.
+Doors, windows and spatial findings come from the primary photo only.
+
+## Whole-home planning — 2026-11-11
+
+**Decision (user-approved, batch C, migration d4e5f6a7b8c9):** new `homes` table (name, budget, currency, shared
+style/colours) and nullable `design_sessions.home_id` (ON DELETE SET NULL, so deleting a home keeps its rooms).
+API in `backend/api/homes.py`. The home budget is split **by floor area** (user's choice): each room's share is its
+entered width x length over the summed area of the home's rooms with dimensions; rooms without dimensions get no
+share and keep their budget. The split is shown as a suggestion on every read and written only by
+"Apply budget split". "Apply style" copies the home style to every room. Both take effect on a room's next
+generation (per-room Regenerate button, which is a normal paid render). The home page also shows one shopping
+list across rooms with CSV export. `/designs/new?home=<id>` adds the new room to the home and prefills its style.
+
+## Suggested budget tiers in the wizard — 2026-11-12
+
+**Decision (user-approved):** the budget step suggests Saver / Recommended / Premium totals before asking for a
+number, plus "Home share" (floor-area split) for a room in a home, and Custom. Totals come only from real catalog
+prices for exactly the categories generation will fill: the category selection was extracted from
+`generate_recommendation` into `scoring.plan_categories` (no behaviour change), and `scoring.budget_tiers` sums
+the cheapest / median / dearest catalog item per category. `GET /api/sessions/<id>/budget-suggestions?style=`
+uses the same overrides as generation. No "Luxury" tier: nothing in the catalog costs more than Premium, so it
+would be an invented number; add it when the catalog has higher-end items.
+
+## Catalog grown from 30 to 68 real products — 2026-11-12
+
+**Decision (user request):** add real products only, same rules as the 2026-09-09 catalog. Three research agents
+(sofa/bed/chair, table/cabinet/shelf, lighting/rug/curtain/decor) each fetched every product page and image live;
+then every one of the 38 candidates was re-checked independently (page loads and shows the exact price, image
+URL returns an image), 38/38 passed. Sources: IKEA India, Urban Ladder (its current sale price, MRP is higher),
+Homesake, Obeetee, Life n Colors. Pepperfry, Wakefit and Amazon blocked scripted fetches and were not used.
+Dropped for doubtful data: Oura mirror (retailer lists 1 cm depth for a solid-wood frame) and items whose pages
+lacked a dimension or showed conflicting prices. Flagged inline in `scripts/seed_catalog.py`: rug/curtain
+thickness ESTIMATED (the only estimates), a pendant's height is IKEA's minimum hanging height, a bed's height is
+its headboard height, and one chandelier converted from inches. Each category now has 5–8 items spanning a wider
+price range (e.g. sofa ₹24,990–₹3,29,000, rug ₹899–₹92,400), and every style has budget and premium options in
+most categories. Seeding is additive by product_url (`CATALOG_BATCHES`, each with its own verified date), so
+existing designs keep their catalog references; no --reset needed.
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

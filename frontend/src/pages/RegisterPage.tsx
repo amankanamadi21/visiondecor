@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../api/client";
+import { AuthLayout } from "../components/AuthLayout";
+import { Icon } from "../components/Icon";
 
 export function RegisterPage() {
   const { register } = useAuth();
@@ -27,36 +29,44 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="auth-page">
+    <AuthLayout>
       <form className="auth-form" onSubmit={handleSubmit}>
-        <h1>VisionDecor</h1>
-        <p className="auth-form__subtitle">Create your account.</p>
-        {error && <div className="auth-form__error">{error}</div>}
+        <h1>Create your account</h1>
+        <p className="auth-form__subtitle">Free to use. Start your first design in a couple of minutes.</p>
+        {error && (
+          <div className="auth-form__error" role="alert">
+            <Icon name="alert" size={16} />
+            {error}
+          </div>
+        )}
         <label>
           Name
-          <input type="text" value={name} onChange={(e) => setName(e.target.value)} required />
+          <input type="text" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
         </label>
         <label>
           Email
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
         <label>
           Password
           <input
             type="password"
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             minLength={8}
             required
+            aria-describedby="password-hint"
           />
+          <span id="password-hint" className="field__hint">At least 8 characters.</span>
         </label>
         <button type="submit" disabled={submitting}>
-          {submitting ? "Creating account…" : "Register"}
+          {submitting ? "Creating account…" : "Create account"}
         </button>
         <p className="auth-form__switch">
           Already have an account? <Link to="/login">Log in</Link>
         </p>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

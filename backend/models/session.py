@@ -32,6 +32,14 @@ class DesignSession(Base, TimestampMixin):
         ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
 
+    # Whole-home planning (2026-11-11, backend/models/home.py): the home this
+    # room belongs to, if any. SET NULL on delete, so removing a home keeps
+    # its rooms as standalone designs.
+    home_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("homes.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    home: Mapped[Optional["Home"]] = relationship(back_populates="rooms")  # noqa: F821
+
     room_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     status: Mapped[SessionStatus] = mapped_column(
@@ -46,6 +54,17 @@ class DesignSession(Base, TimestampMixin):
     preferred_colors: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
     budget: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)  # D019
+
+    # Upfront room-customization choices (2026-11-09) — set once, before the
+    # first /generate call, from the wizard's new "your existing furniture"
+    # step. Distinct from the D024 feedback loop's post-hoc keep/remove
+    # deltas: these are the user's INITIAL intent per detected category, read
+    # fresh on every generate call the same way preferred_style/budget are
+    # (see ai/recommendation/scoring.py's user_keep_categories/
+    # user_replace_categories and backend/services/pipeline_stages.py).
+    keep_categories: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    replace_categories: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    reduce_crowding: Mapped[bool] = mapped_column(default=False, nullable=False)
 
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow, nullable=False)
 

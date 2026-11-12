@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../api/client";
+import { AuthLayout } from "../components/AuthLayout";
+import { Icon } from "../components/Icon";
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -26,19 +28,25 @@ export function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
+    <AuthLayout>
       <form className="auth-form" onSubmit={handleSubmit}>
-        <h1>VisionDecor</h1>
+        <h1>Welcome back</h1>
         <p className="auth-form__subtitle">Log in to continue your designs.</p>
-        {error && <div className="auth-form__error">{error}</div>}
+        {error && (
+          <div className="auth-form__error" role="alert">
+            <Icon name="alert" size={16} />
+            {error}
+          </div>
+        )}
         <label>
           Email
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
         <label>
           Password
           <input
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -48,9 +56,9 @@ export function LoginPage() {
           {submitting ? "Logging in…" : "Log in"}
         </button>
         <p className="auth-form__switch">
-          No account? <Link to="/register">Register</Link>
+          No account yet? <Link to="/register">Create one</Link>
         </p>
       </form>
-    </div>
+    </AuthLayout>
   );
 }

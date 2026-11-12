@@ -1,6 +1,14 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "./JobProgress";
+import { Icon } from "./Icon";
+
+const SUGGESTIONS = [
+  "Keep the bed but remove the lamp",
+  "Make it more industrial",
+  "Reduce the cost",
+  "Make the room less crowded",
+];
 import type { Job, RecommendationItem, StructuredDeltas } from "../api/types";
 
 interface FeedbackBoxProps {
@@ -121,13 +129,15 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
 
   return (
     <div className="feedback-box feedback-box--chat">
-      <h3>Feedback</h3>
-      <p className="wizard-step__hint">
-        Try: "keep the bed but remove the lamp", "make it more industrial", "reduce cost",
-        "make the room less crowded".
-      </p>
-      {error && <div className="auth-form__error">{error}</div>}
-      <div className="feedback-chat__thread">
+      <h3><Icon name="chat" size={18} />Refine this design</h3>
+      <p className="wizard-step__hint">Each message creates a new iteration you can compare with the last one.</p>
+      {error && (
+        <div className="auth-form__error" role="alert">
+          <Icon name="alert" size={16} />
+          {error}
+        </div>
+      )}
+      <div className="feedback-chat__thread" aria-live="polite">
         {messages.map((m, i) => (
           <div key={i} className={`feedback-chat__bubble feedback-chat__bubble--${m.role}`}>
             {m.text}
@@ -139,16 +149,32 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
           </div>
         )}
       </div>
+      <div className="feedback-chat__suggestions" aria-label="Example requests">
+        {SUGGESTIONS.map((suggestion) => (
+          <button key={suggestion} type="button" onClick={() => setText(suggestion)} disabled={jobId !== null}>
+            {suggestion}
+          </button>
+        ))}
+      </div>
       <form onSubmit={handleSubmit} className="feedback-chat__composer">
+        <label htmlFor="feedback-text" className="visually-hidden">Your feedback</label>
         <textarea
+          id="feedback-text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="What would you change about this design?"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
+          placeholder="What would you change? Enter to send, Shift+Enter for a new line."
           rows={2}
           disabled={jobId !== null}
         />
         <button type="submit" disabled={!text.trim() || submitting || jobId !== null}>
           {submitting ? "Sending…" : "Send"}
+          {!submitting && <Icon name="arrow-right" size={16} />}
         </button>
       </form>
     </div>

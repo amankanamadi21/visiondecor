@@ -31,7 +31,6 @@ import os
 from typing import Callable
 
 from PIL import Image
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 MAX_DIMENSION_PX = 1600  # long-edge cap; keeps CPU-bound downstream stages fast
@@ -153,14 +152,55 @@ def run_style_recognition_for_upload(
         db.close()
 
 
+def recommendation_overrides(db: Session, design_session) -> tuple[dict, str | None]:
+    """Everything besides room, style, colours and budget that steers
+    generate_recommendation: the latest feedback's deltas and the wizard's
+    upfront choices. Shared by real generation and the read-only budget
+    variants (backend/api/design.py), so a variant at 1x the budget picks
+    what generating would. Returns (kwargs, wall_color)."""
+    from backend.models.feedback import Feedback
+
+    # D024 feedback loop: honor deltas from the most recent feedback
+    # (if any) — first-iteration generation simply has none.
+    latest_feedback = (
+        db.query(Feedback)
+        .filter_by(session_id=design_session.id)
+        .order_by(Feedback.created_at.desc())
+        .first()
+    )
+    deltas = (latest_feedback.structured_deltas if latest_feedback is not None else None) or {}
+    drop_categories = 1 if deltas.get("crowding_shift") == "less" else 0
+    # Upfront room-customization choices (2026-11-09): reduce_crowding ORs
+    # with any later feedback-expressed "less furniture" request — the
+    # wizard's upfront preference is a floor, never silently overridden back
+    # down by an unrelated feedback round.
+    if design_session.reduce_crowding:
+        drop_categories = max(drop_categories, 1)
+    overrides = {
+        "excluded_catalog_ids": deltas.get("remove_item_ids") or [],
+        "forced_keep_ids": deltas.get("keep_item_ids") or [],
+        "drop_lowest_priority_categories": drop_categories,
+        # D024 extension, 2026-10-14: "more furniture" previously parsed fine
+        # but had no effect on generation at all.
+        "add_extra_categories": 1 if deltas.get("crowding_shift") == "more" else 0,
+        # "I need a bed"/"I need storage space" forces the requested category
+        # in even if it already exists — see generate_recommendation.
+        "forced_categories": deltas.get("requested_categories") or [],
+        "user_keep_categories": design_session.keep_categories,
+        "user_replace_categories": design_session.replace_categories,
+    }
+    # wall_color only ever reaches the visualization prompt — there is no
+    # "wall" catalog item, so it has no effect on recommendation or layout.
+    return overrides, deltas.get("wall_color")
+
+
 def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, session_id: int, session_factory) -> None:
     from ai.layout_optimization.optimizer import LayoutInfeasibleError, PlacementSpec, optimize_layout
     from ai.recommendation.personalization import update_affinity
     from ai.recommendation.scoring import generate_recommendation
-    from ai.room_analysis.db_adapter import load_room_model_from_db
+    from ai.room_analysis.db_adapter import latest_primary_analysis, load_room_model_from_db
     from backend.models.layout import Layout, LayoutObject
     from backend.models.recommendation import Recommendation, RecommendationAction, RecommendationItem
-    from backend.models.room import RoomAnalysis, RoomImage
     from backend.models.session import DesignSession, SessionStatus
 
     db: Session = session_factory()
@@ -175,12 +215,7 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
                 "Please set a preferred style and budget for this design before generating recommendations.",
             )
 
-        analysis = db.execute(
-            select(RoomAnalysis)
-            .join(RoomImage, RoomAnalysis.image_id == RoomImage.id)
-            .where(RoomImage.session_id == session_id)
-            .order_by(RoomAnalysis.created_at.desc())
-        ).scalars().first()
+        analysis = latest_primary_analysis(db, session_id)
         if analysis is None:
             raise PipelineStageError(
                 "room_analysis_missing",
@@ -202,40 +237,7 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
         report_progress(10)
 
         loaded = load_room_model_from_db(db, analysis, design_session.room_type or "other")
-
-        # D024 feedback loop: honor deltas from the most recent feedback
-        # (if any) — first-iteration generation simply has none.
-        from backend.models.feedback import Feedback
-
-        latest_feedback = (
-            db.query(Feedback)
-            .filter_by(session_id=session_id)
-            .order_by(Feedback.created_at.desc())
-            .first()
-        )
-        excluded_ids, forced_keep_ids, drop_categories, add_categories, forced_categories, wall_color = (
-            [], [], 0, 0, [], None
-        )
-        if latest_feedback is not None and latest_feedback.structured_deltas:
-            deltas = latest_feedback.structured_deltas
-            excluded_ids = deltas.get("remove_item_ids") or []
-            forced_keep_ids = deltas.get("keep_item_ids") or []
-            drop_categories = 1 if deltas.get("crowding_shift") == "less" else 0
-            # Symmetric with drop_categories above (decision D024 extension,
-            # 2026-10-14) — "more furniture"/"add more X" previously parsed
-            # fine but had NO effect on generation at all; found live via a
-            # user's real feedback round-trip.
-            add_categories = 1 if deltas.get("crowding_shift") == "more" else 0
-            # "I need a bed"/"I need storage space" forces the requested
-            # category in even if it already exists — see
-            # generate_recommendation's forced_categories. Generalized
-            # 2026-10-14 from a storage-only special case after "I need a
-            # bed" hit the identical gap for a different category.
-            forced_categories = deltas.get("requested_categories") or []
-            # Only ever reaches the visualization prompt (below) — there is
-            # no "wall" catalog item, so this has no effect on recommendation
-            # or layout scoring at all.
-            wall_color = deltas.get("wall_color")
+        overrides, wall_color = recommendation_overrides(db, design_session)
 
         # Cross-session personalization (2026-10-28) — see
         # ai.recommendation.personalization. One row per user, created on
@@ -257,13 +259,9 @@ def run_generate_design(job_id: int, report_progress: Callable[[int], None], *, 
             preferred_colors=design_session.preferred_colors or [],
             budget=float(design_session.budget),
             currency=design_session.currency,
-            excluded_catalog_ids=excluded_ids,
-            forced_keep_ids=forced_keep_ids,
-            drop_lowest_priority_categories=drop_categories,
-            add_extra_categories=add_categories,
-            forced_categories=forced_categories,
             style_affinity=user_pref.style_affinity,
             category_affinity=user_pref.category_affinity,
+            **overrides,
         )
         report_progress(45)
 
@@ -413,7 +411,9 @@ def _save_visualization(db, layout_id: int, design_session, result, prompt: str,
 
     db.add(
         Visualization(
-            layout_id=layout_id, provider=result.provider_name, image_path=image_path,
+            # "(masked)" tells the UI the original photo was pasted back
+            # outside the edit area (ai/visualization/masking.py).
+            layout_id=layout_id, provider=result.provider_name + (" (masked)" if result.masked else ""), image_path=image_path,
             prompt_used=prompt, structure_preserving=result.structure_preserving,
             structure_similarity=result.structure_similarity, cache_hit=result.cache_hit,
         )
@@ -459,6 +459,56 @@ def _previous_iteration_visualization(db, session_id: int, current_iteration: in
     return previous_recommendation, previous_visualization
 
 
+def _photo_path_for(analysis) -> str | None:
+    """The real photo file an analysis describes. A sample room's labelled
+    analysis hangs off a placeholder "FIXTURE:<name>" image record, but its
+    photo is the shipped file frontend/public/samples/<name>.jpg (the same one
+    the UI shows as "Before"). Bug fixed 2026-11-12: sample rooms were
+    silently never rendered, and the page blamed a missing provider."""
+    import os
+
+    path = analysis.image.original_path
+    if path.startswith("FIXTURE:"):
+        from ai.room_analysis.sample_rooms import SAMPLES_DIR
+
+        name = (analysis.model_versions or {}).get("fixture_name")
+        path = os.path.join(SAMPLES_DIR, f"{name}.jpg") if name else ""
+    return path if path and os.path.exists(path) else None
+
+
+def _first_render_prompt(db, design_session, recommendation, layout, analysis) -> str:
+    """The edit prompt for a design that has no image yet, rebuilt from what
+    was saved: the layout's placed objects, and for a "replace" item the
+    existing pieces of its category it replaces."""
+    from ai.room_analysis.db_adapter import load_room_model_from_db
+    from ai.visualization.prompt_builder import build_edit_prompt
+
+    room = load_room_model_from_db(db, analysis, design_session.room_type or "other").room
+    replaces = {
+        item.catalog_item_id: [f.label for f in room.existing_furniture if f.category == item.catalog_item.category]
+        for item in recommendation.items if item.action.value == "replace"
+    }
+    return build_edit_prompt(
+        room, list(layout.objects), style=design_session.preferred_style, palette=recommendation.palette,
+        replaces_by_catalog_id=replaces,
+    )
+
+
+def _edit_mask_for(photo_bytes: bytes):
+    """The floor-zone mask for masked editing (ai/visualization/masking.py),
+    or None when no floor is found or segmentation fails: rendering then
+    falls back to a whole-image edit, labelled honestly as before."""
+    import logging
+
+    from ai.visualization.masking import build_edit_mask
+
+    try:
+        return build_edit_mask(photo_bytes)
+    except Exception:  # noqa: BLE001 — a missing mask must never fail the design
+        logging.getLogger("visiondecor.visualization").exception("Could not build an edit mask")
+        return None
+
+
 def _attempt_visualization(
     db, layout, analysis, loaded, rec_result, design_session, layout_result, recommendation, wall_color: str | None = None
 ) -> None:
@@ -474,9 +524,9 @@ def _attempt_visualization(
     from ai.visualization.provider_stats import order_by_reliability
     from ai.visualization.render_service import render_with_fallback
 
-    original_path = analysis.image.original_path
-    if original_path.startswith("FIXTURE:") or not os.path.exists(original_path):
-        return  # dev-script-only fixture (scripts/seed_fixture_analysis.py) — no real photo bytes to edit
+    original_path = _photo_path_for(analysis)
+    if original_path is None:
+        return  # no photo file to edit (e.g. a dev-script fixture without a shipped image)
 
     providers = _build_default_providers_from_env()
     if not providers:
@@ -523,7 +573,7 @@ def _attempt_visualization(
         room_photo_bytes = f.read()
 
     cache = RenderCache(os.path.join(generated_dir, "render_cache"))
-    result = render_with_fallback(room_photo_bytes, prompt, providers, cache)
+    result = render_with_fallback(room_photo_bytes, prompt, providers, cache, edit_mask=_edit_mask_for(room_photo_bytes))
     if result is None:
         return  # every configured provider failed — logged in render_service, not fatal here
 
@@ -545,7 +595,6 @@ def run_regenerate_visualization(job_id: int, report_progress: Callable[[int], N
     from ai.visualization.render_service import render_with_fallback
     from backend.models.layout import Layout
     from backend.models.recommendation import Recommendation
-    from backend.models.room import RoomAnalysis, RoomImage
     from backend.models.session import DesignSession
     from backend.models.visualization import Visualization
 
@@ -569,19 +618,11 @@ def run_regenerate_visualization(job_id: int, report_progress: Callable[[int], N
         previous_visualization = (
             db.query(Visualization).filter_by(layout_id=layout.id).order_by(Visualization.created_at.desc()).first()
         )
-        if previous_visualization is None:
-            raise PipelineStageError(
-                "visualization_missing", "No previous render exists for this design to retry."
-            )
+        from ai.room_analysis.db_adapter import latest_primary_analysis
 
-        analysis = db.execute(
-            select(RoomAnalysis)
-            .join(RoomImage, RoomAnalysis.image_id == RoomImage.id)
-            .where(RoomImage.session_id == session_id)
-            .order_by(RoomAnalysis.created_at.desc())
-        ).scalars().first()
-        original_path = analysis.image.original_path if analysis is not None else None
-        if not original_path or original_path.startswith("FIXTURE:") or not os.path.exists(original_path):
+        analysis = latest_primary_analysis(db, session_id)
+        original_path = _photo_path_for(analysis) if analysis is not None else None
+        if original_path is None:
             raise PipelineStageError(
                 "photo_unavailable", "The original room photo is no longer available to render from."
             )
@@ -598,9 +639,14 @@ def run_regenerate_visualization(job_id: int, report_progress: Callable[[int], N
         with open(original_path, "rb") as f:
             room_photo_bytes = f.read()
 
+        prompt = (
+            previous_visualization.prompt_used if previous_visualization is not None
+            else _first_render_prompt(db, design_session, recommendation, layout, analysis)
+        )
         cache = RenderCache(os.path.join(generated_dir, "render_cache"))
         result = render_with_fallback(
-            room_photo_bytes, previous_visualization.prompt_used, providers, cache, bypass_cache=True
+            room_photo_bytes, prompt, providers, cache, bypass_cache=True,
+            edit_mask=_edit_mask_for(room_photo_bytes),
         )
         if result is None:
             raise PipelineStageError(
@@ -613,7 +659,7 @@ def run_regenerate_visualization(job_id: int, report_progress: Callable[[int], N
         # un-suffixed filename would silently overwrite the file any earlier
         # Visualization row for this layout still points at.
         _save_visualization(
-            db, layout.id, design_session, result, previous_visualization.prompt_used,
+            db, layout.id, design_session, result, prompt,
             filename_suffix=f"_retry_{int(time.time())}",
         )
         report_progress(100)

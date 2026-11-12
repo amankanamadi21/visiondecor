@@ -54,7 +54,8 @@ class ScoredItem:
     rationale: str
     category_budget: float
     action: str = "add"  # "add" | "keep" | "replace" — "keep" only via forced_keep_ids (D024), "replace"
-    # only when the room's overall detected style doesn't match preferred_style (see generate_recommendation)
+    # when the room's overall detected style doesn't match preferred_style, OR the user explicitly asked
+    # for a new item in this category upfront (see generate_recommendation's user_replace_categories)
     replaces_labels: list[str] = field(default_factory=list)  # existing labels this item replaces, if action=="replace"
 
 
@@ -171,52 +172,57 @@ def _score_candidate(
     )
 
 
-def generate_recommendation(
-    db: Session,
-    *,
+FACTOR_WEIGHTS = {
+    "style_match": STYLE_WEIGHT, "color_match": COLOR_WEIGHT, "budget_fit": BUDGET_WEIGHT,
+    "space_fit": SPACE_WEIGHT, "affinity": AFFINITY_WEIGHT,
+}
+
+
+def _runner_up(best: ScoredItem, second: ScoredItem) -> dict:
+    """What the winner beat, from the real scores (2026-11-11, "why this
+    item?"): the runner-up, both totals, and the factor whose weighted
+    difference contributed most to the win. A tie on every factor has no
+    deciding factor (None) rather than an invented one."""
+    gains = {
+        k: w * (best.score_breakdown[k] - second.score_breakdown[k]) for k, w in FACTOR_WEIGHTS.items()
+    }
+    deciding = max(gains, key=gains.get)
+    return {
+        "catalog_item_id": second.catalog_item.id,
+        "name": second.catalog_item.name,
+        "price": float(second.catalog_item.price),
+        "total_score": round(second.total_score, 3),
+        "chosen_total_score": round(best.total_score, 3),
+        "deciding_factor": deciding if gains[deciding] > 0 else None,
+    }
+
+
+def plan_categories(
     room: RoomModel,
     detected_style: str,
     preferred_style: str,
-    preferred_colors: list[str],
-    budget: float,
-    currency: str = "INR",
-    excluded_catalog_ids: list[int] | None = None,
-    forced_keep_ids: list[int] | None = None,
+    *,
     drop_lowest_priority_categories: int = 0,
     add_extra_categories: int = 0,
     forced_categories: list[str] | None = None,
-    style_affinity: dict[str, int] | None = None,
-    category_affinity: dict[str, int] | None = None,
-) -> RecommendationResult:
-    """`excluded_catalog_ids`/`forced_keep_ids`/`drop_lowest_priority_categories`/
-    `add_extra_categories`/`forced_categories` exist for the D024 feedback
-    loop (backend/services/pipeline_stages.py reads the latest Feedback row
-    and passes these through) — a fresh, first-time call simply omits them.
-
-    `add_extra_categories` (D024 extension, 2026-10-14 — "more furniture"
-    feedback): the symmetric inverse of `drop_lowest_priority_categories`.
-    Pulls in N categories beyond this room type's own list, in
-    ALL_CATEGORIES_PRIORITY order, skipping any already needed or already
-    covered by existing furniture.
-
-    `forced_categories` (D024 extension, 2026-10-14 — e.g. "I need storage
-    space"): explicitly-requested categories that get recommended as a
-    genuinely ADDITIONAL item even if the room already has one in that
-    category — a direct request like this is a real, standalone ask, not
-    just a gap to fill, so it's never skipped as "already covered".
-
-    `style_affinity`/`category_affinity` (2026-10-28, cross-session
-    personalization): the calling user's historical counts — see
-    ai.recommendation.personalization. Omitted (None) for a user with no
-    history yet; every candidate then scores a neutral 0.5 affinity, so a
-    new user's first design is unaffected by this feature."""
-    excluded_catalog_ids = set(excluded_catalog_ids or [])
-    forced_keep_ids = list(forced_keep_ids or [])
+    user_keep_categories: list[str] | None = None,
+    user_replace_categories: list[str] | None = None,
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Which catalog categories a design will fill: (categories in order,
+    {replaced category: existing labels}). Shared by generate_recommendation
+    and the wizard's budget suggestions (budget_tiers), so a suggested budget
+    covers exactly the pieces generation would pick. See
+    generate_recommendation's docstring for what each argument means."""
     forced_categories = list(forced_categories or [])
+    user_keep_categories = set(user_keep_categories or [])
+    user_replace_categories = set(user_replace_categories or [])
 
     existing_labels = [f.label for f in room.existing_furniture]
     covered = categorize_existing(room.room_type, existing_labels)
-    needed = [category for category, matches in covered.items() if not matches]
+    needed = [
+        category for category, matches in covered.items()
+        if not matches and category not in user_keep_categories
+    ]
     if drop_lowest_priority_categories > 0:
         needed = needed[: max(0, len(needed) - drop_lowest_priority_categories)]
 
@@ -242,7 +248,11 @@ def generate_recommendation(
     style_mismatch = bool(preferred_style) and preferred_style != detected_style
     mismatched = {
         c: matches for c, matches in covered.items()
-        if matches and style_mismatch and c not in needed and not any(label in confirmed_labels for label in matches)
+        if matches
+        and c not in needed
+        and not any(label in confirmed_labels for label in matches)
+        and c not in user_keep_categories
+        and (style_mismatch or c in user_replace_categories)
     }
 
     # Explicitly-requested categories (e.g. "I need storage space") are
@@ -253,6 +263,114 @@ def generate_recommendation(
     forced = [c for c in forced_categories if c not in needed and c not in mismatched]
 
     categories = needed + list(mismatched.keys()) + forced
+    return categories, mismatched
+
+
+def budget_tiers(db: Session, categories: list[str], excluded_catalog_ids=()) -> dict:
+    """Suggested total budgets for filling `categories`, from real catalog
+    prices only (2026-11-12): Saver = the cheapest item per category,
+    Recommended = the median-priced one, Premium = the dearest. A category
+    with no catalog items is skipped and reported, never priced by guess.
+    There is no tier above Premium: nothing in the catalog costs more."""
+    import statistics
+
+    picks = {"saver": [], "recommended": [], "premium": []}
+    skipped = []
+    for category in categories:
+        query = select(FurnitureCatalogItem.price).where(FurnitureCatalogItem.category == category)
+        if excluded_catalog_ids:
+            query = query.where(FurnitureCatalogItem.id.notin_(list(excluded_catalog_ids)))
+        prices = sorted(float(p) for p in db.execute(query).scalars())
+        if not prices:
+            skipped.append(category)
+            continue
+        picks["saver"].append({"category": category, "price": prices[0]})
+        picks["recommended"].append({"category": category, "price": statistics.median_low(prices)})
+        picks["premium"].append({"category": category, "price": prices[-1]})
+    return {
+        "tiers": [
+            {"name": name, "total": round(sum(i["price"] for i in items), 2), "items": items}
+            for name, items in picks.items()
+        ],
+        "skipped": skipped,
+    }
+
+
+def generate_recommendation(
+    db: Session,
+    *,
+    room: RoomModel,
+    detected_style: str,
+    preferred_style: str,
+    preferred_colors: list[str],
+    budget: float,
+    currency: str = "INR",
+    excluded_catalog_ids: list[int] | None = None,
+    forced_keep_ids: list[int] | None = None,
+    drop_lowest_priority_categories: int = 0,
+    add_extra_categories: int = 0,
+    forced_categories: list[str] | None = None,
+    style_affinity: dict[str, int] | None = None,
+    category_affinity: dict[str, int] | None = None,
+    user_keep_categories: list[str] | None = None,
+    user_replace_categories: list[str] | None = None,
+) -> RecommendationResult:
+    """`excluded_catalog_ids`/`forced_keep_ids`/`drop_lowest_priority_categories`/
+    `add_extra_categories`/`forced_categories` exist for the D024 feedback
+    loop (backend/services/pipeline_stages.py reads the latest Feedback row
+    and passes these through) — a fresh, first-time call simply omits them.
+
+    `add_extra_categories` (D024 extension, 2026-10-14 — "more furniture"
+    feedback): the symmetric inverse of `drop_lowest_priority_categories`.
+    Pulls in N categories beyond this room type's own list, in
+    ALL_CATEGORIES_PRIORITY order, skipping any already needed or already
+    covered by existing furniture.
+
+    `forced_categories` (D024 extension, 2026-10-14 — e.g. "I need storage
+    space"): explicitly-requested categories that get recommended as a
+    genuinely ADDITIONAL item even if the room already has one in that
+    category — a direct request like this is a real, standalone ask, not
+    just a gap to fill, so it's never skipped as "already covered".
+
+    `style_affinity`/`category_affinity` (2026-10-28, cross-session
+    personalization): the calling user's historical counts — see
+    ai.recommendation.personalization. Omitted (None) for a user with no
+    history yet; every candidate then scores a neutral 0.5 affinity, so a
+    new user's first design is unaffected by this feature.
+
+    `user_keep_categories`/`user_replace_categories` (2026-11-09, upfront
+    room customization — see backend/models/session.py's new columns):
+    explicit, per-category user intent, overriding the automatic
+    room-level `style_mismatch` heuristic below. "Keep my wardrobe even
+    though the room doesn't match my preferred style" and "get me something
+    new for this category even though the room's overall style already
+    matches" were previously impossible to express — only a single
+    room-wide style-match signal decided every covered category's fate. A
+    category in BOTH lists (shouldn't happen from the wizard UI, but isn't
+    validated here) resolves to "keep" — never silently replacing something
+    the user asked to keep.
+
+    Bug fixed 2026-11-09: for a REAL photo upload, a detected item never
+    becomes part of `room.existing_furniture` unless the user separately
+    confirmed its real geometry (no depth info in a 2D photo otherwise) — so
+    its category sits in `needed`, not `covered`/`mismatched`, and a
+    `user_keep_categories` entry that only touched `mismatched` had no
+    effect at all: a "keep" choice still silently got a brand-new item
+    recommended. `user_keep_categories` must also be excluded from `needed`
+    directly for this to actually suppress a recommendation when nothing
+    is modeled as existing furniture yet. `user_replace_categories` needs
+    no equivalent fix: an uncovered category already gets a new item
+    recommended (action "add") regardless of this feature — and "add" is
+    the honest label here, since nothing concrete is actually being removed
+    from the (unconfirmed) room model for a "replace" claim to describe."""
+    excluded_catalog_ids = set(excluded_catalog_ids or [])
+    forced_keep_ids = list(forced_keep_ids or [])
+    categories, mismatched = plan_categories(
+        room, detected_style, preferred_style,
+        drop_lowest_priority_categories=drop_lowest_priority_categories,
+        add_extra_categories=add_extra_categories, forced_categories=forced_categories,
+        user_keep_categories=user_keep_categories, user_replace_categories=user_replace_categories,
+    )
     category_budgets = allocate_budget(budget, categories)
 
     free_area_cm2 = room.area_cm2 * (room.free_space_ratio if room.free_space_ratio is not None else DEFAULT_FREE_SPACE_RATIO)
@@ -271,18 +389,23 @@ def generate_recommendation(
 
         action = "replace" if category in mismatched else "add"
         principles = _retrieve_category_principles(db, room, category, preferred_style)
-        best: ScoredItem | None = None
-        for candidate in candidates:
-            scored = _score_candidate(
-                db, candidate, category=category, category_budget=category_budget, room=room,
-                preferred_style=preferred_style, detected_style=detected_style,
-                preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
-                principles=principles, action=action, replacing_labels=mismatched.get(category),
-                style_affinity=style_affinity, category_affinity=category_affinity,
-            )
-            if best is None or scored.total_score > best.total_score:
-                best = scored
+        ranked = sorted(
+            (
+                _score_candidate(
+                    db, candidate, category=category, category_budget=category_budget, room=room,
+                    preferred_style=preferred_style, detected_style=detected_style,
+                    preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
+                    principles=principles, action=action, replacing_labels=mismatched.get(category),
+                    style_affinity=style_affinity, category_affinity=category_affinity,
+                )
+                for candidate in candidates
+            ),
+            key=lambda s: s.total_score, reverse=True,
+        )
+        best = ranked[0] if ranked else None
         if best is not None:
+            best.score_breakdown["candidates_considered"] = len(ranked)
+            best.score_breakdown["runner_up"] = _runner_up(best, ranked[1]) if len(ranked) > 1 else None
             scored_items.append(best)
             if action == "replace":
                 replaced_existing_labels.extend(mismatched[category])

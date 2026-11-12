@@ -15,14 +15,13 @@ import os
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from sqlalchemy import select
-
 from backend.api.sessions import get_owned_session
 from backend.db import get_session
 from backend.errors import not_found, validation_error
 from backend.models.catalog import FurnitureCatalogItem
 from backend.models.layout import Layout, LayoutObject
 from backend.models.recommendation import Recommendation, RecommendationItem
+from ai.room_analysis.condition_check import check_blocking_findings
 from ai.room_analysis.db_adapter import (
     DETECTION_TO_CATALOG_CATEGORY,
     RESERVATION_CONFIDENCE_THRESHOLD,
@@ -38,12 +37,10 @@ bp = Blueprint("design", __name__, url_prefix="/api/sessions")
 
 
 def _get_latest_analysis(db, session_id: int) -> RoomAnalysis | None:
-    return db.execute(
-        select(RoomAnalysis)
-        .join(RoomImage, RoomAnalysis.image_id == RoomImage.id)
-        .where(RoomImage.session_id == session_id)
-        .order_by(RoomAnalysis.created_at.desc())
-    ).scalars().first()
+    """The primary photo's analysis, never an extra view (2026-11-11)."""
+    from ai.room_analysis.db_adapter import latest_primary_analysis
+
+    return latest_primary_analysis(db, session_id)
 
 
 def _session_used_sample_room(db, session_id: int) -> bool:
@@ -58,6 +55,22 @@ FURNITURE_SOURCES = (DetectionSource.DETECTION, DetectionSource.REAL_DETECTION)
 ARCHITECTURAL_SOURCES = (DetectionSource.SEGMENTATION, DetectionSource.REAL_SEGMENTATION)
 
 
+def _furniture_category(obj: DetectedObject) -> str | None:
+    """The catalog category this detected item maps to, if any — real
+    uploads get it from DETECTION_TO_CATALOG_CATEGORY (class label ->
+    category); a sample room's fixture rows already carry their own
+    category directly in `bbox["category"]` (see
+    ai.room_analysis.db_adapter.persist_fixture). None means "display-only,
+    not eligible for the wizard's keep/replace-this-item question" — either
+    an unmapped real-world class, or (for a real photo) too low a confidence
+    to act on, same bar as `can_confirm_geometry`."""
+    if obj.source == DetectionSource.DETECTION:
+        return obj.bbox.get("category")
+    if obj.source == DetectionSource.REAL_DETECTION and obj.confidence >= RESERVATION_CONFIDENCE_THRESHOLD:
+        return DETECTION_TO_CATALOG_CATEGORY.get(obj.class_label)
+    return None
+
+
 def _furniture_dict(obj: DetectedObject) -> dict:
     can_confirm = (
         obj.source == DetectionSource.REAL_DETECTION
@@ -68,6 +81,7 @@ def _furniture_dict(obj: DetectedObject) -> dict:
         "id": obj.id,
         "label": obj.class_label,
         "confidence": obj.confidence,
+        "category": _furniture_category(obj),
         "can_confirm_geometry": can_confirm,
         "confirmed": obj.confirmed_width_cm is not None,
         "confirmed_geometry": (
@@ -82,7 +96,7 @@ def _furniture_dict(obj: DetectedObject) -> dict:
     }
 
 
-def _detected_objects_dict(analysis: RoomAnalysis, is_sample_room: bool) -> dict:
+def _detected_objects_dict(analysis: RoomAnalysis, is_sample_room: bool, extras: list = ()) -> dict:
     """Display-only summary of what FR-2's room analysis found — real CV
     output (2026-09-08 batch) for a genuine photo, or the fixture's labeled
     ground truth for a sample room (both already exist as DetectedObject
@@ -92,6 +106,16 @@ def _detected_objects_dict(analysis: RoomAnalysis, is_sample_room: bool) -> dict
     entries can go through confirm_detected_object_geometry — real,
     confident detections of a class with a catalog-category match."""
     furniture = [_furniture_dict(obj) for obj in analysis.detected_objects if obj.source in FURNITURE_SOURCES]
+    # Extra photos of the room (2026-11-11): list what they found that the
+    # earlier photos didn't (a class not yet detected), tagged with the photo
+    # number. They can't be confirmed into the layout: confirmation places a
+    # piece relative to the primary photo's room.
+    seen = {f["label"] for f in furniture}
+    for photo, extra in enumerate(extras, start=2):
+        for obj in extra.detected_objects:
+            if obj.source == DetectionSource.REAL_DETECTION and obj.class_label not in seen:
+                furniture.append({**_furniture_dict(obj), "can_confirm_geometry": False, "photo": photo})
+        seen |= {obj.class_label for obj in extra.detected_objects if obj.source == DetectionSource.REAL_DETECTION}
     architectural = [
         {"label": obj.class_label, "confidence": obj.confidence}
         for obj in analysis.detected_objects
@@ -101,7 +125,28 @@ def _detected_objects_dict(analysis: RoomAnalysis, is_sample_room: bool) -> dict
         "source": "fixture_ground_truth" if is_sample_room else "real_cv",
         "furniture": furniture,
         "architectural": architectural,
+        "findings": _spatial_findings(analysis) if not is_sample_room else [],
     }
+
+
+def _spatial_findings(analysis: RoomAnalysis) -> list[dict]:
+    """Pixel-space "does this overlap a door/window in the photo" check (see
+    ai.room_analysis.condition_check) — only meaningful for REAL_DETECTION/
+    REAL_SEGMENTATION rows, which use a pixel bbox schema; a sample room's
+    fixture rows use an unrelated cm-based schema and are never passed in
+    (guarded by the `is_sample_room` check at the call site too, belt and
+    braces)."""
+    furniture = [
+        {"class_label": obj.class_label, "confidence": obj.confidence, "bbox": obj.bbox}
+        for obj in analysis.detected_objects
+        if obj.source == DetectionSource.REAL_DETECTION
+    ]
+    architectural = [
+        {"class_label": obj.class_label, "confidence": obj.confidence, "bbox": obj.bbox}
+        for obj in analysis.detected_objects
+        if obj.source == DetectionSource.REAL_SEGMENTATION
+    ]
+    return check_blocking_findings(furniture, architectural)
 
 
 def _room_condition_summary(free_space_ratio: float | None, is_sample_room: bool) -> str:
@@ -139,25 +184,34 @@ def get_latest_style(session_id: int):
     if analysis is None or not analysis.style_predictions:
         raise not_found("No style prediction is available for this design yet.")
 
+    from ai.room_analysis.db_adapter import summarize_views
+    from ai.style_recognition.classifier import ABSTAIN_CONFIDENCE_THRESHOLD
+
     prediction = analysis.style_predictions[-1]
     is_sample_room = _session_used_sample_room(db, session_id)
+    # Extra photos of the same room (2026-11-11) average their style evidence
+    # in and refine the free-space estimate; with none, these values are the
+    # primary photo's own, exactly as before.
+    views = summarize_views(db, analysis)
     return jsonify(
         {
             "style": {
-                "predicted_style": prediction.predicted_style,
-                "confidence": prediction.confidence,
-                "alternatives": prediction.alternatives,
-                "abstained": prediction.abstained,
+                "predicted_style": views.predicted_style,
+                "confidence": views.style_confidence,
+                "alternatives": views.style_alternatives,
+                "abstained": prediction.abstained if not views.extras
+                else views.style_confidence < ABSTAIN_CONFIDENCE_THRESHOLD,
                 "model_name": prediction.model_name,
             },
             "is_sample_room": is_sample_room,
+            "photo_count": views.photo_count,
             "has_known_dimensions": analysis.room_width_cm is not None and analysis.room_length_cm is not None,
             "room_width_cm": analysis.room_width_cm,
             "room_length_cm": analysis.room_length_cm,
-            "detected_objects": _detected_objects_dict(analysis, is_sample_room),
+            "detected_objects": _detected_objects_dict(analysis, is_sample_room, views.extras),
             "original_photo_url": _original_photo_url(analysis, session_id, is_sample_room),
-            "free_space_ratio": analysis.free_space_ratio,
-            "room_condition": _room_condition_summary(analysis.free_space_ratio, is_sample_room),
+            "free_space_ratio": views.free_space_ratio,
+            "room_condition": _room_condition_summary(views.free_space_ratio, is_sample_room),
         }
     )
 
@@ -183,12 +237,10 @@ def get_original_photo(session_id: int):
     # Looked up directly from RoomImage, not via _get_latest_analysis — the
     # photo itself exists immediately on upload, before the style/CV
     # analysis job has necessarily finished (or even started).
-    room_image = (
-        db.query(RoomImage)
-        .filter_by(session_id=session_id)
-        .order_by(RoomImage.created_at.desc())
-        .first()
-    )
+    from ai.room_analysis.db_adapter import is_extra_view
+
+    images = db.query(RoomImage).filter_by(session_id=session_id).order_by(RoomImage.created_at.desc()).all()
+    room_image = next((img for img in images if not is_extra_view(img)), None)
     if room_image is None or room_image.original_path.startswith("FIXTURE:"):
         raise not_found("No uploaded photo is available for this design.")
     # os.path.abspath: same fix as get_visualization_image (2026-09-09) —
@@ -454,6 +506,105 @@ def get_latest_recommendation(session_id: int):
     payload = _recommendation_dict(rec)
     payload["is_sample_room"] = _session_used_sample_room(db, session_id)
     return jsonify({"recommendation": payload})
+
+
+BUDGET_VARIANT_FACTORS = (("saver", 0.6), ("current", 1.0), ("premium", 1.5))
+
+
+@bp.get("/<int:session_id>/budget-variants")
+@login_required
+def get_budget_variants(session_id: int):
+    """What the recommender would pick at 0.6x, 1x and 1.5x this design's
+    budget (2026-11-11). Read-only: nothing is saved, no layout is solved and
+    no image is rendered; "use this budget" in the UI is a normal budget
+    update followed by a normal generate. Uses the same inputs as real
+    generation (pipeline_stages.recommendation_overrides), so the 1x variant
+    matches what generating now would choose."""
+    from ai.recommendation.scoring import generate_recommendation
+    from ai.room_analysis.db_adapter import load_room_model_from_db
+    from backend.errors import conflict
+    from backend.models.user import UserPreference
+    from backend.services.pipeline_stages import recommendation_overrides
+
+    db = get_session()
+    design_session = get_owned_session(db, session_id, g.user.id)
+    if design_session.budget is None or not design_session.preferred_style:
+        raise conflict("Set a preferred style and budget for this design first.")
+    analysis = _get_latest_analysis(db, session_id)
+    if analysis is None or analysis.room_width_cm is None or analysis.room_length_cm is None:
+        raise conflict("This design's room analysis or dimensions are not available yet.")
+
+    loaded = load_room_model_from_db(db, analysis, design_session.room_type or "other")
+    overrides, _ = recommendation_overrides(db, design_session)
+    pref = db.query(UserPreference).filter_by(user_id=design_session.user_id).first()
+    base = float(design_session.budget)
+
+    variants = []
+    for name, factor in BUDGET_VARIANT_FACTORS:
+        result = generate_recommendation(
+            db, room=loaded.room, detected_style=loaded.predicted_style,
+            preferred_style=design_session.preferred_style,
+            preferred_colors=design_session.preferred_colors or [],
+            budget=round(base * factor, 2), currency=design_session.currency,
+            style_affinity=pref.style_affinity if pref else None,
+            category_affinity=pref.category_affinity if pref else None,
+            **overrides,
+        )
+        variants.append({
+            "name": name,
+            "factor": factor,
+            "budget": result.budget,
+            "total_cost": result.total_cost,
+            "within_budget": result.within_budget,
+            "items": [
+                {
+                    "catalog_item_id": s.catalog_item.id, "name": s.catalog_item.name, "category": s.category,
+                    "price": float(s.catalog_item.price), "action": s.action,
+                }
+                for s in result.items
+            ],
+        })
+    db.rollback()  # read-only: never keep anything a scoring pass touched
+    return jsonify({"currency": design_session.currency, "variants": variants})
+
+
+@bp.get("/<int:session_id>/budget-suggestions")
+@login_required
+def get_budget_suggestions(session_id: int):
+    """Saver / Recommended / Premium totals for the wizard's budget step
+    (2026-11-12), priced from real catalog items for exactly the categories
+    generation would fill (scoring.plan_categories with the same overrides).
+    `style` is the style being chosen right now: a mismatch with the room's
+    detected style adds replacement categories."""
+    from ai.recommendation.scoring import budget_tiers, plan_categories
+    from ai.room_analysis.db_adapter import load_room_model_from_db
+    from backend.api.sessions import ALLOWED_STYLES
+    from backend.errors import conflict
+    from backend.services.pipeline_stages import recommendation_overrides
+
+    db = get_session()
+    design_session = get_owned_session(db, session_id, g.user.id)
+    style = request.args.get("style") or design_session.preferred_style
+    if style is not None and style not in ALLOWED_STYLES:
+        raise validation_error(f"style must be one of {sorted(ALLOWED_STYLES)}.", {"field": "style"})
+    analysis = _get_latest_analysis(db, session_id)
+    if analysis is None or analysis.room_width_cm is None or analysis.room_length_cm is None:
+        raise conflict("This design's room analysis or dimensions are not available yet.")
+
+    loaded = load_room_model_from_db(db, analysis, design_session.room_type or "other")
+    overrides, _ = recommendation_overrides(db, design_session)
+    excluded = overrides.pop("excluded_catalog_ids")
+    overrides.pop("forced_keep_ids")
+    categories, _ = plan_categories(loaded.room, loaded.predicted_style, style or "", **overrides)
+    verified = db.query(FurnitureCatalogItem.price_verified_at).order_by(
+        FurnitureCatalogItem.price_verified_at.desc()
+    ).limit(1).scalar()
+    return jsonify({
+        "currency": design_session.currency,
+        "categories": categories,
+        "prices_checked": verified.isoformat() if verified else None,
+        **budget_tiers(db, categories, excluded),
+    })
 
 
 @bp.get("/<int:session_id>/report.pdf")
