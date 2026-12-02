@@ -225,7 +225,19 @@ CATALOG_ADDITIONS = [
     ("VILJESTARK Vase, Clear Glass 17 cm", "decor", ["Minimalist", "Scandinavian"], "Clear glass", 99, "INR", 9.5, 9.5, 17, "https://www.ikea.com/in/en/images/products/viljestark-vase-clear-glass__0640433_pe699813_s5.jpg", "https://www.ikea.com/in/en/p/viljestark-vase-clear-glass-80338578/"),
 ]
 
-CATALOG_BATCHES = [(VERIFIED, CATALOG_SEED), (VERIFIED_2026_11, CATALOG_ADDITIONS)]
+VERIFIED_2026_12 = date(2026, 12, 2)
+# Televisions (2026-12-02): added so "add a TV" in chat feedback recommends a real
+# product. All from Vijay Sales; page price and image checked live on 2026-12-02.
+# Dimensions are the retailer's with-stand figures (mm converted to cm).
+CATALOG_TVS = [
+    # NOTE: the page lists "product opened dimensions" without saying whether the stand is included.
+    ("Sansui 80 cm (32 inch) HD Smart Google TV (JSC32HG5)", "tv", ["Modern", "Minimalist", "Contemporary"], "Black", 16490, "INR", 73.5, 18.0, 47.6, "https://vsprod.vijaysales.com/media/catalog/product/2/6/260678_1_.jpg", "https://www.vijaysales.com/p/260678/sansui-80-cm-32-inch-hd-smart-google-tv-hdr-dolby-audio-google-assistant-screen-sharing-60hz-refresh-rate-jsc32hg5"),
+    ("LG 108 cm (43 inch) NanoCell 4K Ultra HD Smart TV (43NU885BPLA)", "tv", ["Modern", "Minimalist", "Contemporary"], "Black", 36490, "INR", 95.9, 20.0, 61.8, "https://vsprod.vijaysales.com/media/catalog/product/2/5/255982_1_.jpg", "https://www.vijaysales.com/p/P255982/255982/lg-108-cm-43-inch-nanocell-4k-ultra-hd-smart-tv-a7-ai-processor-4k-gen9-hdr10-hlg-60hz-native-refresh-rate-webos-smart-platform-ai-sound-slim-design-43nu885bpla"),
+    ("LG UA8200 139 cm (55 inch) 4K Ultra HD AI TV (55UA82006LA)", "tv", ["Modern", "Minimalist", "Contemporary"], "Black", 46900, "INR", 123.6, 23.0, 78.0, "https://vsprod.vijaysales.com/media/catalog/product/2/4/246377n_1_.jpg", "https://www.vijaysales.com/p/246377/lg-ua8200-series-139cm-55-inch-4k-ultra-hd-ai-tv-webos-25-a7-ai-processor-4k-gen8-hdr10-hlg-allm-hgig-ai-chatbot-google-cast-a7-ai-sound-pro-dolby-atmos-55ua82006la-2025"),
+    ("LG 164 cm (65 inch) evo C6 4K OLED Smart TV (OLED65C6XLA)", "tv", ["Modern", "Minimalist", "Contemporary"], "Black", 208990, "INR", 144.1, 23.0, 88.0, "https://vsprod.vijaysales.com/media/catalog/product/o/l/oled65c6xla_1.jpg", "https://www.vijaysales.com/p/255990/lg-164-cm-65-inch-evo-ai-c6-4k-ultra-hd-oled-smart-tv-a11-ai-processor-gen3-dolby-vision-atmos-120hz-refresh-rate-webos-26-ai-sound-pro-g-sync-amd-freesync-slim-design-oled65c6xla"),
+]
+
+CATALOG_BATCHES = [(VERIFIED, CATALOG_SEED), (VERIFIED_2026_11, CATALOG_ADDITIONS), (VERIFIED_2026_12, CATALOG_TVS)]
 
 
 def seed(reset: bool) -> None:

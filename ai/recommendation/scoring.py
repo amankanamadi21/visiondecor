@@ -197,6 +197,59 @@ def _runner_up(best: ScoredItem, second: ScoredItem) -> dict:
     }
 
 
+def best_for_category(
+    db: Session,
+    *,
+    category: str,
+    category_budget: float,
+    room: RoomModel,
+    preferred_style: str,
+    detected_style: str,
+    preferred_colors: list[str],
+    free_area_cm2: float,
+    currency: str,
+    excluded_ids=(),
+    action: str = "add",
+    replacing_labels: list[str] | None = None,
+    style_affinity: dict | None = None,
+    category_affinity: dict | None = None,
+    max_price: float | None = None,
+    require_style: str | None = None,
+) -> ScoredItem | None:
+    """The top-scoring catalog item in one category, with its runner-up
+    recorded, or None when no candidate is left. `max_price` and
+    `require_style` narrow the candidates for feedback refinement
+    (ai/recommendation/refine.py): "cheaper than this one", "in this style"."""
+    query = select(FurnitureCatalogItem).where(FurnitureCatalogItem.category == category)
+    if excluded_ids:
+        query = query.where(FurnitureCatalogItem.id.notin_(list(excluded_ids)))
+    if max_price is not None:
+        query = query.where(FurnitureCatalogItem.price < max_price)
+    candidates = db.execute(query).scalars().all()
+    if require_style is not None:
+        candidates = [c for c in candidates if require_style in (c.style_tags or [])]
+    if not candidates:
+        return None
+    principles = _retrieve_category_principles(db, room, category, preferred_style)
+    ranked = sorted(
+        (
+            _score_candidate(
+                db, candidate, category=category, category_budget=category_budget, room=room,
+                preferred_style=preferred_style, detected_style=detected_style,
+                preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
+                principles=principles, action=action, replacing_labels=replacing_labels,
+                style_affinity=style_affinity, category_affinity=category_affinity,
+            )
+            for candidate in candidates
+        ),
+        key=lambda s: s.total_score, reverse=True,
+    )
+    best = ranked[0]
+    best.score_breakdown["candidates_considered"] = len(ranked)
+    best.score_breakdown["runner_up"] = _runner_up(best, ranked[1]) if len(ranked) > 1 else None
+    return best
+
+
 def plan_categories(
     room: RoomModel,
     detected_style: str,
@@ -378,34 +431,14 @@ def generate_recommendation(
     scored_items: list[ScoredItem] = []
     replaced_existing_labels: list[str] = []
     for category in categories:
-        category_budget = category_budgets[category]
-        candidates = db.execute(
-            select(FurnitureCatalogItem)
-            .where(FurnitureCatalogItem.category == category)
-            .where(FurnitureCatalogItem.id.notin_(excluded_catalog_ids) if excluded_catalog_ids else True)
-        ).scalars().all()
-        if not candidates:
-            continue
-
         action = "replace" if category in mismatched else "add"
-        principles = _retrieve_category_principles(db, room, category, preferred_style)
-        ranked = sorted(
-            (
-                _score_candidate(
-                    db, candidate, category=category, category_budget=category_budget, room=room,
-                    preferred_style=preferred_style, detected_style=detected_style,
-                    preferred_colors=preferred_colors, free_area_cm2=free_area_cm2, currency=currency,
-                    principles=principles, action=action, replacing_labels=mismatched.get(category),
-                    style_affinity=style_affinity, category_affinity=category_affinity,
-                )
-                for candidate in candidates
-            ),
-            key=lambda s: s.total_score, reverse=True,
+        best = best_for_category(
+            db, category=category, category_budget=category_budgets[category], room=room,
+            preferred_style=preferred_style, detected_style=detected_style, preferred_colors=preferred_colors,
+            free_area_cm2=free_area_cm2, currency=currency, excluded_ids=excluded_catalog_ids, action=action,
+            replacing_labels=mismatched.get(category), style_affinity=style_affinity, category_affinity=category_affinity,
         )
-        best = ranked[0] if ranked else None
         if best is not None:
-            best.score_breakdown["candidates_considered"] = len(ranked)
-            best.score_breakdown["runner_up"] = _runner_up(best, ranked[1]) if len(ranked) > 1 else None
             scored_items.append(best)
             if action == "replace":
                 replaced_existing_labels.extend(mismatched[category])

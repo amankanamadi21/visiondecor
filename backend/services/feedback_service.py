@@ -102,12 +102,35 @@ def _extract_wall_color(text: str) -> str | None:
 def _extract_requested_categories(text: str) -> list[str]:
     found = []
     for category, keywords in CATEGORY_KEYWORDS.items():
+        # "a TV stand" is a cabinet, not a TV.
+        scan = re.sub(r"\btv (stand|unit|cabinet)\b", "", text) if category == "tv" else text
         for kw in keywords:
             pattern = rf"\b({'|'.join(_CATEGORY_REQUEST_VERBS)})\b.{{0,20}}\b{re.escape(kw)}\b"
-            if re.search(pattern, text):
+            if re.search(pattern, scan):
                 found.append(category)
                 break
     return found
+
+
+# Picture-only requests (2026-12-02): things the catalog doesn't sell ("add a
+# fireplace") or things in the picture that aren't recommended products
+# ("remove the flower pots"). The phrase runs until a preposition or the end.
+_PHRASE_END = r"(?=\s+(?:to|in|on|near|next|by|for|beside|behind|opposite|from|against|and|but|please)\b|\s*[.,!?]|\s*$)"
+_ADD_PHRASE = re.compile(rf"\b(?:add|put|place|include|bring in|install|hang)\s+(?:a |an |some |the )?([a-z][a-z' -]{{1,30}}?){_PHRASE_END}")
+_REMOVE_PHRASE = re.compile(rf"\b(?:remove|take out|take away|get rid of|clear|delete)\s+(?:the |those |that |these |this |all the )?([a-z][a-z' -]{{1,30}}?){_PHRASE_END}")
+
+
+def _mentions_category(phrase: str) -> bool:
+    return any(re.search(rf"\b{re.escape(kw)}s?\b", phrase) for kws in CATEGORY_KEYWORDS.values() for kw in kws)
+
+
+def has_changes(deltas: dict) -> bool:
+    """True when the parsed feedback asks for something to actually change."""
+    return bool(
+        deltas.get("remove_item_ids") or deltas.get("style_shift") or deltas.get("budget_delta")
+        or deltas.get("crowding_shift") or deltas.get("wall_color") or deltas.get("requested_categories")
+        or deltas.get("custom_additions") or deltas.get("picture_removals")
+    )
 
 BUDGET_DELTA_FRACTION = 0.15  # a fixed, documented heuristic — not user-tunable, not a model weight
 
@@ -116,7 +139,7 @@ def _empty_deltas() -> dict:
     return {
         "keep_item_ids": [], "remove_item_ids": [], "style_shift": None,
         "budget_delta": None, "crowding_shift": None, "wall_color": None,
-        "requested_categories": [], "notes": "",
+        "requested_categories": [], "custom_additions": [], "picture_removals": [], "notes": "",
     }
 
 
@@ -146,19 +169,24 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
         if not matched_words:
             continue
 
-        _KEEP_VERBS = r"(keep|retain|hold ?onto|stick with)"
-        _REMOVE_VERBS = r"(remove|don'?t like|not (a fan of|keen on)|get rid of|discard|take out|swap out)"
-        keep_context = any(
-            re.search(rf"\b{_KEEP_VERBS}\b.{{0,25}}\b{re.escape(w)}\b|\b{re.escape(w)}\b.{{0,25}}\b{_KEEP_VERBS}\b", text)
-            for w in matched_words
-        )
-        remove_context = any(
-            re.search(rf"\b{_REMOVE_VERBS}\b.{{0,25}}\b{re.escape(w)}\b", text)
-            for w in matched_words
-        )
-        if keep_context:
+        # The verb closest BEFORE the item's word decides (2026-12-02 bug:
+        # "keep the sofa but remove the lamp" kept the lamp, because "keep"
+        # was within 25 characters of "lamp" too). A keep verb right after the
+        # word ("the sofa can stay") still counts when no verb precedes it.
+        verbs = [(m.end(), "keep") for m in re.finditer(r"\b(keep|retain|hold ?onto|stick with|leave)\b", text)]
+        verbs += [(m.end(), "remove") for m in re.finditer(
+            r"\b(remove|don'?t like|not (a fan of|keen on)|get rid of|discard|take out|take away|swap out|delete|drop)\b", text)]
+        decision = None
+        for w in matched_words:
+            for wm in re.finditer(rf"\b{re.escape(w)}\b", text):
+                before = [v for v in verbs if v[0] <= wm.start() and wm.start() - v[0] <= 30]
+                if before:
+                    decision = max(before)[1]
+                elif re.search(r"\b(stays?|can stay|is fine|is good)\b", text[wm.end():wm.end() + 20]):
+                    decision = decision or "keep"
+        if decision == "keep":
             deltas["keep_item_ids"].append(item["catalog_item"]["id"])
-        elif remove_context:
+        elif decision == "remove":
             deltas["remove_item_ids"].append(item["catalog_item"]["id"])
 
     if re.search(r"\bkeep (the )?existing furniture\b", text):
@@ -188,6 +216,16 @@ def _rule_based_parse(raw_text: str, current_items: list[dict], current_budget: 
 
     deltas["wall_color"] = _extract_wall_color(text)
 
+    item_words = {w for item in current_items for w in _significant_words(item["catalog_item"]["name"])}
+    for m in _ADD_PHRASE.finditer(text):
+        phrase = m.group(1).strip()
+        if not _mentions_category(phrase) and not re.search(r"\b(more|some|furniture|items?|stuff|color|colour|paint)\b", phrase):
+            deltas["custom_additions"].append(f"a {phrase}" if not phrase.startswith(("a ", "an ")) else phrase)
+    for m in _REMOVE_PHRASE.finditer(text):
+        phrase = m.group(1).strip()
+        if not (set(re.findall(r"[a-z]+", phrase)) & item_words) and not _mentions_category(phrase):
+            deltas["picture_removals"].append(f"the {phrase}")
+
     return deltas
 
 
@@ -202,7 +240,9 @@ Respond with ONLY a JSON object with these exact keys:
 - budget_delta: a number (positive or negative) or null
 - crowding_shift: "less", "more", or null
 - wall_color: a single color word (e.g. "red") if the feedback asks to change the wall color/paint, or null
-- requested_categories: array of strings, each one of [sofa, bed, table, chair, cabinet, shelf, lighting, rug, curtain, decor] — every category the feedback explicitly asks to add (e.g. "I need a bed" -> ["bed"]), or an empty array
+- requested_categories: array of strings, each one of [sofa, bed, table, chair, cabinet, shelf, lighting, rug, curtain, decor, tv] — every category the feedback explicitly asks to add (e.g. "I need a bed" -> ["bed"], "add a television" -> ["tv"]), or an empty array
+- custom_additions: array of short phrases (e.g. "a fireplace") for things the feedback asks to add that are NOT in that category list. Never map such a thing onto an unrelated category.
+- picture_removals: array of short phrases (e.g. "the flower pots") for things the feedback asks to remove that are NOT in the item list above
 - notes: a short string for anything else relevant
 
 Interpret paraphrases and indirect phrasing generously (e.g. "this is too pricey" -> budget_delta

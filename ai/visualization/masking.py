@@ -64,6 +64,113 @@ def build_edit_mask(image_bytes: bytes) -> Image.Image | None:
     return mask_from_regions(size, regions, detections, objects)
 
 
+# Detector classes that show each catalog category in a photo (COCO has no
+# lamp, rug, cabinet, shelf or curtain class, so those can't be located).
+COCO_FOR_CATEGORY = {
+    "sofa": ("couch",), "chair": ("chair",), "bed": ("bed",), "table": ("dining table",),
+    "tv": ("tv",), "decor": ("potted plant", "vase", "clock"),
+}
+
+
+def _segment_and_detect(image_bytes: bytes):
+    from ai.room_analysis.detection import detect_objects
+    from ai.room_analysis.segmentation import segment_room
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        Image.open(io.BytesIO(image_bytes)).convert("RGB").save(tmp, format="PNG")
+        path = tmp.name
+    try:
+        regions, objects = segment_room(path)
+        detections = detect_objects(path)
+    finally:
+        os.unlink(path)
+    return regions, objects, detections
+
+
+def build_change_mask(
+    image_bytes: bytes, *, remove_categories=(), remove_phrases=(), add=False, walls=False,
+) -> Image.Image | None:
+    """Mask for one chat-style change to an already-designed image
+    (2026-12-02): only what the request touches may be repainted.
+
+    - removed/replaced items: their detected boxes (padded);
+    - additions: the lower band of the room minus every piece of furniture
+      that stays, so the new item lands in free space;
+    - wall colour: the wall regions minus furniture, windows and doors.
+    When a removed item can't be located (e.g. a lamp: no detector class),
+    the band is opened without protecting furniture, so the request can
+    still be honoured. Returns None when nothing editable is left."""
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        size = img.size
+    width, height = size
+    regions, _objects, detections = _segment_and_detect(image_bytes)
+    dets = [d for d in detections if d.confidence >= MIN_DETECTION_CONFIDENCE]
+    pad_x, pad_y = int(width * BOX_PAD), int(height * BOX_PAD)
+
+    def box(d):
+        b = d.bbox_px
+        return [max(0, b["x"] - pad_x), max(0, b["y"] - pad_y), min(width, b["x"] + b["w"] + pad_x), min(height, b["y"] + b["h"] + pad_y)]
+
+    target_classes = {c for cat in remove_categories for c in COCO_FOR_CATEGORY.get(cat, ())}
+    phrase_words = [w[:4] for p in remove_phrases for w in p.lower().split() if len(w) >= 3]
+    by_category = [d for d in dets if d.class_label in target_classes]
+    by_phrase = [d for d in dets if any(w in d.class_label for w in phrase_words)]
+    targets = by_category + [d for d in by_phrase if d not in by_category]
+    # Anything asked to go that the detector can't find in the image.
+    unlocated = {cat for cat in remove_categories if not any(d.class_label in COCO_FOR_CATEGORY.get(cat, ()) for d in by_category)}
+    if remove_phrases and not by_phrase:
+        unlocated.add("picture removal")
+    stays = [d for d in dets if d not in targets]
+
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    floors = [r for r in regions if r.class_label == "floor" and len(r.polygon_px) >= 3]
+    floor_top = min((min(p[1] for p in f.polygon_px) for f in floors), default=int(height * 0.7))
+    band_top = int(min(max(floor_top - height * RISE_FRACTION, height * BAND_TOP_MIN), height * BAND_TOP_MAX))
+
+    if add or unlocated:
+        draw.rectangle([0, band_top, width, height], fill=255)
+        if not unlocated:  # protect furniture that stays, so additions land in free space
+            for d in stays:
+                draw.rectangle(box(d), fill=0)
+    for d in targets:
+        draw.rectangle(box(d), fill=255)
+    if walls:
+        for r in regions:
+            if r.class_label == "wall" and len(r.polygon_px) >= 3:
+                draw.polygon([tuple(p) for p in r.polygon_px], fill=255)
+        for d in stays:
+            draw.rectangle(box(d), fill=0)
+
+    protected = Image.new("L", size, 0)
+    pdraw = ImageDraw.Draw(protected)
+    for r in regions:
+        if r.class_label in PROTECTED_LABELS and len(r.polygon_px) >= 3:
+            pdraw.polygon([tuple(p) for p in r.polygon_px], fill=255)
+    mask = ImageChops.subtract(mask, protected)
+    for d in targets:  # a removed piece is cleared whole, even in front of a window
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle(box(d), fill=255)
+
+    editable = sum(mask.histogram()[128:]) / float(width * height)
+    return mask if editable >= MIN_EDITABLE_SHARE else None
+
+
+def keep_outside(base_bytes: bytes, edited_bytes: bytes, mask: Image.Image) -> bytes:
+    """Final image for a chat-style change: the edited pixels inside the
+    (slightly grown, softened) mask, the previous image's own pixels
+    everywhere else, so nothing outside the request can drift."""
+    base = Image.open(io.BytesIO(base_bytes)).convert("RGB")
+    edited = Image.open(io.BytesIO(edited_bytes)).convert("RGB").resize(base.size, Image.LANCZOS)
+    radius = max(1.0, max(base.size) * FEATHER_FRACTION)
+    grow = int(radius * 4) | 1
+    soft = mask.resize(base.size, Image.NEAREST).filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(radius))
+    out = Image.composite(edited, base, soft)
+    buf = io.BytesIO()
+    out.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
 def mask_from_regions(size: tuple[int, int], regions, detections=(), objects=None) -> Image.Image | None:
     width, height = size
     floors = [r for r in regions if r.class_label == "floor" and len(r.polygon_px) >= 3]

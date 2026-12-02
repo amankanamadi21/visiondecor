@@ -1,6 +1,6 @@
 """
 OpenAI image-editing provider — genuine image-to-image editing via
-POST /v1/images/edits (gpt-image-1-mini), added 2026-09-18 because both free
+POST /v1/images/edits (model: see MODEL_NAME below), added 2026-09-18 because both free
 structure-preserving options (Gemini's free tier, Hugging Face Kontext's
 free credit pool) were exhausted and the user offered a paid key they
 already had rather than wait for a free-tier reset.
@@ -30,7 +30,12 @@ from PIL import Image
 from ai.visualization.providers.base import RenderProvider, RenderUnavailableError, post_multipart_or_raise
 
 API_URL = "https://api.openai.com/v1/images/edits"
-MODEL_NAME = "gpt-image-1-mini"
+# 2026-12-02: gpt-image-1-mini was shut down by OpenAI on 2026-12-01 (its
+# calls now return HTTP 400 "model does not exist", so every render fell
+# through to text-to-image Cloudflare). User chose gpt-image-2.6-flare, one
+# of the replacements OpenAI's deprecation page names; per-edit cost is
+# higher than the mini model was.
+MODEL_NAME = "gpt-image-2.6-flare"
 REQUEST_TIMEOUT_S = 120
 QUALITY = "medium"
 

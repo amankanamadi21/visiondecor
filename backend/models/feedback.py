@@ -36,6 +36,9 @@ class Feedback(Base, TimestampMixin):
     #       "budget_delta": -2000, "notes": "less crowded"}
     structured_deltas: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1-5, optional
+    # The chat answer to this message (2026-12-02): what actually changed, or
+    # why nothing did. Written by the feedback endpoint or the refine job.
+    reply: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     session: Mapped["DesignSession"] = relationship(back_populates="feedback_entries")  # noqa: F821
 

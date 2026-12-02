@@ -36,6 +36,7 @@ CATEGORY_BUDGET_SHARE: dict[str, float] = {
     "rug": 0.08,
     "curtain": 0.06,
     "decor": 0.06,
+    "tv": 0.20,  # last, so "more furniture" reaches it only after everything else
 }
 
 
@@ -52,6 +53,8 @@ CATEGORY_KEYWORDS: dict[str, list[str]] = {
     "rug": ["rug", "carpet"],
     "curtain": ["curtain", "drape"],
     "decor": ["plant", "art", "decor", "mirror"],
+    # 2026-12-02: only ever added on request ("add a TV"); no room type lists it.
+    "tv": ["tv", "television"],
 }
 
 

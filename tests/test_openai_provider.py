@@ -97,7 +97,7 @@ def test_request_uses_medium_quality_and_the_mini_model():
         provider.render(_TINY_PNG, "prompt")
     _, kwargs = mock_post.call_args
     assert kwargs["data"]["quality"] == "medium"
-    assert kwargs["data"]["model"] == "gpt-image-1-mini"
+    assert kwargs["data"]["model"] == "gpt-image-2.6-flare"
 
 
 def test_a_mask_is_sent_with_the_photo_at_the_photos_shape():

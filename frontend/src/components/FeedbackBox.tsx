@@ -1,15 +1,16 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "./JobProgress";
 import { Icon } from "./Icon";
 
+import type { FeedbackEntry, RecommendationItem, StructuredDeltas } from "../api/types";
+
 const SUGGESTIONS = [
-  "Keep the bed but remove the lamp",
-  "Make it more industrial",
-  "Reduce the cost",
-  "Make the room less crowded",
+  "Add a TV opposite the sofa",
+  "Remove the lamp",
+  "Make it cheaper",
+  "Paint the walls sage green",
 ];
-import type { Job, RecommendationItem, StructuredDeltas } from "../api/types";
 
 interface FeedbackBoxProps {
   sessionId: number;
@@ -41,14 +42,14 @@ function describeDeltas(deltas: StructuredDeltas, items: RecommendationItem[], c
   if (deltas.wall_color) {
     parts.push(`Painting the walls ${deltas.wall_color}`);
   }
-  if (deltas.requested_categories.length > 0) {
+  if (deltas.requested_categories?.length) {
     parts.push(`Adding: ${deltas.requested_categories.join(", ")}`);
   }
-  if (deltas.keep_item_ids.length > 0) {
+  if (deltas.keep_item_ids?.length) {
     const names = deltas.keep_item_ids.map((id) => nameById.get(id) ?? `item #${id}`);
     parts.push(`Keeping: ${names.join(", ")}`);
   }
-  if (deltas.remove_item_ids.length > 0) {
+  if (deltas.remove_item_ids?.length) {
     const names = deltas.remove_item_ids.map((id) => nameById.get(id) ?? `item #${id}`);
     parts.push(`Removing: ${names.join(", ")}`);
   }
@@ -58,7 +59,7 @@ function describeDeltas(deltas: StructuredDeltas, items: RecommendationItem[], c
 
   return parts.length > 0
     ? parts.join(". ") + "."
-    : "No specific change was detected in your feedback — regenerating with your current preferences.";
+    : "No specific change was detected.";
 }
 
 interface ChatMessage {
@@ -66,27 +67,37 @@ interface ChatMessage {
   text: string;
 }
 
+const GREETING: ChatMessage = { role: "assistant", text: "What would you like to change about this design?" };
+
 /**
- * FR-7 feedback loop (decision D024). Submitting triggers a new generation
- * iteration automatically — see backend/api/feedback.py — so the user sees
- * a refined design without a separate manual "regenerate" step. Presented as
- * a chat thread: each message you send and each "Understood: ..." response
- * stays visible as history, rather than a single-shot form that resets —
- * the underlying mechanism (one real refinement job per message, a genuinely
- * new iteration each time) is unchanged, only the presentation is.
+ * FR-7 feedback loop as a chat (2026-12-02). Each message changes only what
+ * it asks for (backend refine job); the reply says exactly what changed.
+ * A message that asks for no change is answered right away, with no job.
  */
 export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackBoxProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: "assistant", text: "What would you like to change about this design?" },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([GREETING]);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [jobId, setJobId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Stashed in a ref rather than state, so the "Understood: ..." bubble
-  // appears only once the refined design is actually ready — matching the
-  // real state, not just the request sent.
-  const pendingDeltas = useRef<StructuredDeltas | null>(null);
+
+  const replyText = (f: FeedbackEntry) => f.reply || `Understood: ${describeDeltas(f.structured_deltas, items, currency)}`;
+
+  async function loadHistory() {
+    const res = await api.get<{ feedback: FeedbackEntry[] }>(`/api/sessions/${sessionId}/feedback`);
+    setMessages([
+      GREETING,
+      ...[...res.feedback].reverse().flatMap((f): ChatMessage[] => [
+        { role: "user", text: f.raw_text },
+        { role: "assistant", text: replyText(f) },
+      ]),
+    ]);
+  }
+
+  useEffect(() => {
+    loadHistory().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -97,12 +108,15 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
     setMessages((prev) => [...prev, { role: "user", text: message }]);
     setText("");
     try {
-      const res = await api.post<{ feedback: { structured_deltas: StructuredDeltas }; job_id: number }>(
+      const res = await api.post<{ feedback: FeedbackEntry; job_id: number | null }>(
         `/api/sessions/${sessionId}/feedback`,
         { raw_text: message }
       );
-      setJobId(res.job_id);
-      pendingDeltas.current = res.feedback.structured_deltas;
+      if (res.job_id === null) {
+        setMessages((prev) => [...prev, { role: "assistant", text: replyText(res.feedback) }]);
+      } else {
+        setJobId(res.job_id);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not submit feedback.");
     } finally {
@@ -110,27 +124,16 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
     }
   }
 
-  function handleDone(_job: Job) {
+  async function handleDone() {
     setJobId(null);
-    if (pendingDeltas.current) {
-      // Compute the text eagerly, right here, using the current ref value —
-      // setMessages's updater function is a closure React calls lazily, not
-      // at this call site, so reading pendingDeltas.current inside it would
-      // instead see whatever the ref holds by the time React gets around to
-      // invoking it — null, since the very next line resets it. That's the
-      // exact "Cannot read properties of null (reading 'budget_delta')"
-      // crash found live (2026-09-18): the reset was racing the lazy read.
-      const text = `Understood: ${describeDeltas(pendingDeltas.current, items, currency)}`;
-      pendingDeltas.current = null;
-      setMessages((prev) => [...prev, { role: "assistant", text }]);
-    }
+    await loadHistory().catch(() => {}); // the job wrote the reply
     onRefined();
   }
 
   return (
     <div className="feedback-box feedback-box--chat">
       <h3><Icon name="chat" size={18} />Refine this design</h3>
-      <p className="wizard-step__hint">Each message creates a new iteration you can compare with the last one.</p>
+      <p className="wizard-step__hint">Only what you ask for changes; everything else stays as it is.</p>
       {error && (
         <div className="auth-form__error" role="alert">
           <Icon name="alert" size={16} />

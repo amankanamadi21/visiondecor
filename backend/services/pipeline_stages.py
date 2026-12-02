@@ -681,3 +681,228 @@ def _not_yet_implemented(stage_name: str, decision_ref: str):
 run_room_analysis = _not_yet_implemented("room_analysis", "D003 (CV strategy, deferred by D018)")
 run_style_recognition = _not_yet_implemented("style_recognition", "D005 (locked: CLIP-RN50 zero-shot; wiring deferred by D018)")
 run_visualization = _not_yet_implemented("visualization", "D010 (render conditioning, Batch 3)")
+
+
+def run_refine_design(
+    job_id: int, report_progress: Callable[[int], None], *, session_id: int, feedback_id: int, session_factory
+) -> None:
+    """Chat-style feedback round (2026-12-02): start from the latest iteration
+    and change only what the feedback asks for. Products the user didn't
+    mention stay, furniture that stays keeps its position, and the picture is
+    the previous one edited only where the change is. The outcome is written
+    to the Feedback row's `reply`, which the chat shows."""
+    import os
+
+    from ai.layout_optimization.incremental import incremental_layout
+    from ai.layout_optimization.optimizer import LayoutInfeasibleError, PlacementSpec
+    from ai.recommendation.personalization import update_affinity
+    from ai.recommendation.refine import PreviousItem, refine_recommendation
+    from ai.room_analysis.db_adapter import latest_primary_analysis, load_room_model_from_db
+    from ai.room_analysis.room_model import FurnitureItem
+    from backend.models.catalog import FurnitureCatalogItem
+    from backend.models.feedback import Feedback
+    from backend.models.layout import Layout, LayoutObject
+    from backend.models.recommendation import Recommendation, RecommendationAction, RecommendationItem
+    from backend.models.session import DesignSession, SessionStatus
+    from backend.models.user import UserPreference
+    from backend.models.visualization import Visualization
+
+    db: Session = session_factory()
+    try:
+        design_session = db.get(DesignSession, session_id)
+        feedback = db.get(Feedback, feedback_id)
+        previous = (
+            db.query(Recommendation).filter_by(session_id=session_id).order_by(Recommendation.iteration.desc()).first()
+        )
+        analysis = latest_primary_analysis(db, session_id)
+        if design_session is None or feedback is None or previous is None or analysis is None:
+            raise PipelineStageError("refine_unavailable", "There is no earlier design to change yet.")
+        previous_layout = db.query(Layout).filter_by(recommendation_id=previous.id).first()
+        loaded = load_room_model_from_db(db, analysis, design_session.room_type or "other")
+        deltas = feedback.structured_deltas or {}
+        report_progress(10)
+
+        user_pref = db.query(UserPreference).filter_by(user_id=design_session.user_id).first()
+        result = refine_recommendation(
+            db, room=loaded.room, room_type=design_session.room_type or "other",
+            detected_style=loaded.predicted_style, preferred_style=design_session.preferred_style,
+            preferred_colors=design_session.preferred_colors or [], budget=float(design_session.budget),
+            currency=design_session.currency,
+            previous_items=[
+                PreviousItem(i.catalog_item, i.catalog_item.category, i.action.value, i.score_breakdown or {}, i.rationale or "")
+                for i in previous.items
+            ],
+            deltas=deltas,
+            style_affinity=user_pref.style_affinity if user_pref else None,
+            category_affinity=user_pref.category_affinity if user_pref else None,
+        )
+        report_progress(30)
+
+        # ---- layout: keep every position that can be kept ----
+        def spec(scored) -> PlacementSpec:
+            c = scored.catalog_item
+            return PlacementSpec(label=c.name, width_cm=c.width_cm, depth_cm=c.depth_cm, height_cm=c.height_cm,
+                                 category=scored.category, catalog_item_id=c.id)
+
+        heights = {f.label: f.height_cm for f in loaded.room.existing_furniture}
+
+        def placed(obj, existing: bool) -> FurnitureItem:
+            catalog = db.get(FurnitureCatalogItem, obj.catalog_item_id) if obj.catalog_item_id else None
+            return FurnitureItem(
+                label=obj.label, width_cm=obj.width_cm, depth_cm=obj.depth_cm,
+                height_cm=catalog.height_cm if catalog else heights.get(obj.label, 0.0),
+                x_cm=obj.x_cm, y_cm=obj.y_cm, rotation_deg=obj.rotation_deg, is_existing=existing,
+                catalog_item_id=obj.catalog_item_id, category=catalog.category if catalog else None,
+            )
+
+        previous_objects = list(previous_layout.objects) if previous_layout is not None else []
+        existing = [placed(o, True) for o in previous_objects if o.is_existing]
+        by_id = {o.catalog_item_id: o for o in previous_objects if not o.is_existing and o.catalog_item_id}
+        now_ids = {i.catalog_item.id for i in result.items}
+        new_picks = [*result.added, *result.swaps.values()]
+        kept = [placed(o, False) for cid, o in by_id.items() if cid in now_ids]
+        swaps = [(placed(by_id[old], False), spec(new)) for old, new in result.swaps.items() if old in by_id]
+        new_specs = [spec(a) for a in result.added]
+        new_specs += [spec(new) for old, new in result.swaps.items() if old not in by_id]
+        new_specs += [spec(i) for i in result.items if i.catalog_item.id not in by_id and i not in new_picks]
+        if previous_layout is None:
+            existing = list(loaded.room.existing_furniture)
+        try:
+            layout_result = incremental_layout(loaded.room, existing, kept, swaps, new_specs)
+        except LayoutInfeasibleError:
+            names = ", ".join(s.label for s in new_specs) or "the new piece"
+            feedback.reply = f"I couldn't fit {names} anywhere in the free floor space without blocking a door, a window or a walkway, so I left the design as it was."
+            db.commit()
+            report_progress(100)
+            return
+        report_progress(55)
+
+        # ---- save the new iteration ----
+        recommendation = Recommendation(
+            session_id=session_id, iteration=previous.iteration + 1, total_cost=result.total_cost,
+            budget=result.budget, within_budget=result.within_budget, palette=result.palette,
+        )
+        db.add(recommendation)
+        db.flush()
+        for scored in result.items:
+            db.add(RecommendationItem(
+                recommendation_id=recommendation.id, catalog_item_id=scored.catalog_item.id,
+                action=RecommendationAction(scored.action), score_breakdown=scored.score_breakdown,
+                rationale=scored.rationale, quantity=1,
+            ))
+        if user_pref is not None and new_picks:
+            user_pref.style_affinity, user_pref.category_affinity = update_affinity(
+                user_pref.style_affinity, user_pref.category_affinity,
+                [(p.catalog_item.style_tags, p.category) for p in new_picks],
+            )
+        layout = Layout(
+            recommendation_id=recommendation.id, layout_score=layout_result.score.total_score,
+            score_breakdown=layout_result.score.breakdown, constraints_satisfied=layout_result.constraints_satisfied,
+            algorithm=layout_result.algorithm, iterations=layout_result.iterations_run,
+        )
+        db.add(layout)
+        db.flush()
+        for item in [*existing, *layout_result.placed_items]:
+            db.add(LayoutObject(
+                layout_id=layout.id, catalog_item_id=item.catalog_item_id, label=item.label,
+                x_cm=item.x_cm, y_cm=item.y_cm, width_cm=item.width_cm, depth_cm=item.depth_cm,
+                rotation_deg=item.rotation_deg, is_existing=item.is_existing,
+            ))
+        design_session.status = SessionStatus.READY
+        db.commit()
+        report_progress(70)
+
+        # ---- picture: edit the previous image only where the change is ----
+        previous_viz = (
+            db.query(Visualization).filter_by(layout_id=previous_layout.id).order_by(Visualization.created_at.desc()).first()
+            if previous_layout is not None else None
+        )
+        has_previous_image = previous_viz is not None and os.path.exists(previous_viz.image_path)
+        picture_changes = (
+            result.catalog_changed or result.picture_additions or deltas.get("picture_removals") or deltas.get("wall_color")
+        )
+        image_note = ""
+        if has_previous_image and not picture_changes:
+            db.add(Visualization(  # nothing visible changed: reuse the same picture, no new render
+                layout_id=layout.id, provider=previous_viz.provider, image_path=previous_viz.image_path,
+                prompt_used=previous_viz.prompt_used, structure_preserving=previous_viz.structure_preserving,
+                structure_similarity=previous_viz.structure_similarity, cache_hit=True,
+            ))
+            db.commit()
+        elif has_previous_image:
+            image_note = _render_change(
+                db, layout, design_session, previous_viz.image_path, loaded, result, layout_result, existing, kept, by_id, deltas,
+            )
+        else:
+            _attempt_visualization(db, layout, analysis, loaded, result, design_session, layout_result, recommendation, deltas.get("wall_color"))
+
+        reply = " ".join(result.changes) or "Done."
+        if result.catalog_changed or result.picture_additions:
+            reply += " Everything else is unchanged."
+        if not result.within_budget:
+            over = result.total_cost - result.budget
+            reply += f" The design is now {design_session.currency} {over:,.0f} over budget."
+        feedback.reply = (reply + image_note).strip()
+        db.commit()
+        report_progress(100)
+    finally:
+        db.close()
+
+
+def _render_change(db, layout, design_session, base_path, loaded, result, layout_result, existing, kept, by_id, deltas) -> str:
+    """Edit the previous picture for this change only. Returns a note for the
+    chat reply when the picture couldn't be updated."""
+    import dataclasses
+    import logging
+    import os
+
+    from ai.visualization.cache import RenderCache
+    from ai.visualization.masking import build_change_mask, build_edit_mask
+    from ai.visualization.prompt_builder import build_change_prompt
+    from ai.visualization.provider_stats import order_by_reliability
+    from ai.visualization.render_service import render_with_fallback
+
+    providers = _build_default_providers_from_env()
+    if not providers:
+        return " (The picture couldn't be updated because no image service is set up; the floor plan shows the change.)"
+    generated_dir = os.environ.get("GENERATED_DIR", "./generated")
+    providers = order_by_reliability(providers, generated_dir)
+
+    added_ids = {a.catalog_item.id for a in result.added}
+    swapped_new_ids = {new.catalog_item.id for new in result.swaps.values()}
+    placed_by_id = {p.catalog_item_id: p for p in layout_result.placed_items}
+    added_items = [placed_by_id[i] for i in added_ids if i in placed_by_id]
+    # Everything already in the picture can anchor "near the ..." descriptions.
+    anchors = [*existing, *(dataclasses.replace(k, is_existing=True) for k in kept), *added_items]
+    swap_pairs = [
+        (by_id[old].label if old in by_id else new.catalog_item.name, placed_by_id[new.catalog_item.id])
+        for old, new in result.swaps.items() if new.catalog_item.id in placed_by_id
+    ]
+    prompt = build_change_prompt(
+        loaded.room, anchors,
+        removed_labels=[c.name for c in result.removed], swaps=swap_pairs, added_items=added_items,
+        picture_additions=result.picture_additions, picture_removals=deltas.get("picture_removals") or [],
+        wall_color=deltas.get("wall_color"), style=design_session.preferred_style,
+    )
+    with open(base_path, "rb") as f:
+        base = f.read()
+    swapped_categories = [new.category for new in result.swaps.values()]
+    try:
+        mask = build_change_mask(
+            base,
+            remove_categories=[c.category for c in result.removed] + swapped_categories,
+            remove_phrases=deltas.get("picture_removals") or [],
+            add=bool(added_ids or result.picture_additions or (swapped_new_ids - set(placed_by_id))),
+            walls=bool(deltas.get("wall_color")),
+        ) or build_edit_mask(base)
+    except Exception:  # noqa: BLE001 — never fail the round over the mask
+        logging.getLogger("visiondecor.visualization").exception("Could not build a change mask")
+        mask = None
+    cache = RenderCache(os.path.join(generated_dir, "render_cache"))
+    rendered = render_with_fallback(base, prompt, providers, cache, edit_mask=mask, keep_outside_mask=mask is not None)
+    if rendered is None:
+        return " (The picture couldn't be updated right now; the floor plan shows the change.)"
+    _save_visualization(db, layout.id, design_session, rendered, prompt)
+    if not rendered.masked:
+        return " (The image service couldn't edit only the changed area this time, so the picture may differ elsewhere; the floor plan is exact.)"
+    return ""

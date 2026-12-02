@@ -116,7 +116,7 @@ project's own design):
 |---|---|---|
 | Gemini (`GEMINI_API_KEY`) | Free tier currently grants 0 image-generation quota (a policy change discovered live, 2026-09-07) — implemented and wired correctly, not currently usable without billing | Yes — real image editing |
 | Hugging Face Kontext (`HUGGINGFACE_API_TOKEN`, `FLUX.1-Kontext-dev` via the `fal-ai` route) | Free tier, no card — shares the same token/allotment as the Hugging Face row below; a handful of real calls exhausted it during this session (2026-09-18) | Yes — real image-to-image editing, live-verified 2026-09-18 against a real uploaded photo |
-| OpenAI (`OPENAI_API_KEY`, `gpt-image-1-mini`) | Paid, cheap — well under a cent per edit at `quality=low`/1024×1024, hardcoded (not a tunable knob) | Yes — real image editing via `/v1/images/edits`, live-verified 2026-09-18 |
+| OpenAI (`OPENAI_API_KEY`, `gpt-image-2.6-flare`) | Paid; `quality=medium` hardcoded (not a tunable knob). Replaced `gpt-image-1-mini`, which OpenAI shut down on 2026-12-01; the new model costs more per edit | Yes — real image editing via `/v1/images/edits` |
 | Cloudflare Workers AI (`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`) | 10,000 free "neurons"/day, no card | No — text-to-image only; the UI discloses this per-render |
 | Hugging Face FLUX (`HUGGINGFACE_API_TOKEN`) | Free tier, no card | No — text-to-image only; same disclosure |
 

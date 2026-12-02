@@ -283,7 +283,8 @@ export interface FeedbackEntry {
   raw_text: string;
   structured_deltas: StructuredDeltas;
   rating: number | null;
-  created_at?: string;
+  reply?: string | null;
+  created_at?: string | null;
 }
 
 // Whole-home planning (2026-11-11): a home groups rooms (designs) under one

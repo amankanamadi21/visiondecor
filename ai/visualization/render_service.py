@@ -69,6 +69,7 @@ def render_with_fallback(
     *,
     bypass_cache: bool = False,
     edit_mask=None,
+    keep_outside_mask: bool = False,
 ) -> RenderResult | None:
     """`bypass_cache` is for a user-requested "try again" — skips the cache
     lookup (so a provider is actually called again instead of handing back
@@ -104,7 +105,8 @@ def render_with_fallback(
             # provider's unrelated room instead.
             continue
 
-        key = cache_key(room_photo_bytes, prompt + ("|masked" if edit_mask is not None else ""), provider.name)
+        suffix = ("|masked" if edit_mask is not None else "") + ("|strict" if keep_outside_mask else "")
+        key = cache_key(room_photo_bytes, prompt + suffix, provider.name)
         cached = None if bypass_cache else cache.get(key)
         if cached is not None:
             masked = edit_mask is not None and provider.structure_preserving
@@ -130,6 +132,12 @@ def render_with_fallback(
                 cache.put(key + "_raw", image_bytes)  # the model's own frame, to re-tune the paste-back offline
                 try:
                     image_bytes = composite(room_photo_bytes, image_bytes, edit_mask)
+                    if keep_outside_mask:
+                        # Chat-style change (2026-12-02): nothing outside the
+                        # requested change may differ from the previous image.
+                        from ai.visualization.masking import keep_outside
+
+                        image_bytes = keep_outside(room_photo_bytes, image_bytes, edit_mask)
                     masked = True
                 except Exception:  # noqa: BLE001 — an undecodable result is judged by the check below
                     logger.exception("Could not composite %s's result onto the original photo", provider.name)
@@ -166,7 +174,7 @@ def build_default_providers(
     editing, but its free tier currently grants 0 quota, so in practice it
     always fails over), then the free Hugging Face Kontext provider (also
     genuine image-to-image editing, live-verified 2026-09-18 — see
-    HuggingFaceKontextProvider's docstring). Next, OpenAI's gpt-image-1-mini
+    HuggingFaceKontextProvider's docstring). Next, OpenAI's image edit model
     (also genuine editing, structure-preserving, live-verified 2026-09-18 —
     see OpenAIImageEditProvider's docstring) — paid but cheap, added because
     the user had a key and both free options above were exhausted. Only

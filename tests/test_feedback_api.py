@@ -120,3 +120,42 @@ def test_second_user_cannot_submit_feedback_on_first_users_session(client, csrf_
         f"/api/sessions/{session_id}/feedback", json={"raw_text": "keep it"}, headers=csrf_headers()
     )
     assert resp.status_code == 404
+
+
+def _placed(client, session_id):
+    layout = client.get(f"/api/sessions/{session_id}/layout").json["layout"]
+    return {o["catalog_item_id"]: (o["x_cm"], o["y_cm"], o["rotation_deg"])
+            for o in layout["objects"] if not o["is_existing"]}
+
+
+def test_adding_a_tv_changes_only_that(client, csrf_headers):
+    """Chat-style refinement (2026-12-02): "add a television" must add a TV
+    and leave every other item, and its position, exactly as it was."""
+    _register_and_login(client)
+    session_id = _setup_generated_session(client, csrf_headers, fixture_filename="bedroom_modern_spacious", style="Modern", budget=300000)
+    before_items = {i["catalog_item"]["id"] for i in client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]["items"]}
+    before_pos = _placed(client, session_id)
+
+    resp = client.post(f"/api/sessions/{session_id}/feedback", json={"raw_text": "add a television"}, headers=csrf_headers())
+    assert resp.status_code == 202
+    _poll_job_to_terminal(client, resp.json["job_id"])
+
+    rec = client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]
+    after = {i["catalog_item"]["id"]: i["catalog_item"]["category"] for i in rec["items"]}
+    assert before_items <= set(after)
+    assert [c for k, c in after.items() if k not in before_items] == ["tv"]
+    after_pos = _placed(client, session_id)
+    assert {k: after_pos[k] for k in before_pos} == before_pos
+
+    reply = client.get(f"/api/sessions/{session_id}/feedback").json["feedback"][0]["reply"]
+    assert "Everything else is unchanged" in reply
+
+
+def test_message_with_no_change_answers_without_a_job(client, csrf_headers):
+    _register_and_login(client)
+    session_id = _setup_generated_session(client, csrf_headers)
+    resp = client.post(f"/api/sessions/{session_id}/feedback", json={"raw_text": "hello there"}, headers=csrf_headers())
+    assert resp.status_code == 200
+    assert resp.json["job_id"] is None
+    assert "couldn't tell what to change" in resp.json["feedback"]["reply"]
+    assert client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]["iteration"] == 1

@@ -201,3 +201,48 @@ def build_refinement_prompt(
     )
 
     return " ".join(sentences)
+
+
+def build_change_prompt(
+    room: RoomModel,
+    all_items: list,
+    *,
+    removed_labels: list[str],
+    swaps: list[tuple[str, object]],
+    added_items: list,
+    picture_additions: list[str],
+    picture_removals: list[str],
+    wall_color: str | None,
+    style: str,
+) -> str:
+    """Prompt for one chat-style change (2026-12-02): it names only what the
+    user asked for, and says that everything else must stay exactly as it is.
+    `swaps` pairs the old item's label with the placed replacement item;
+    `added_items` are placed FurnitureItems (positions come from the layout)."""
+    sentences = [
+        "This photo shows a room that has already been designed. Make ONLY the specific changes below and "
+        "leave every other pixel exactly as it is: the same furniture, walls, floor, windows, doors, lighting "
+        "and camera angle. Do not move, restyle or add anything that is not listed."
+    ]
+    for label in removed_labels:
+        sentences.append(f"Remove the {label.lower()} and show the floor or wall that was behind it.")
+    for old_label, new_item in swaps:
+        sentences.append(
+            f"Replace the {old_label.lower()} with {_article_for(new_item.label)} {new_item.label.lower()} "
+            f"in a {style} style, in the same spot."
+        )
+    for item in added_items:
+        nearest = _nearest_existing_item(item, all_items)
+        position = f"near the {nearest[0].label.lower()}" if nearest is not None else _qualitative_position(item, room)
+        sentences.append(f"Add {_article_for(item.label)} {item.label.lower()} {position}, in a {style} style.")
+    for phrase in picture_additions:
+        sentences.append(f"Add {phrase} where it fits naturally in the free space, in a {style} style.")
+    for phrase in picture_removals:
+        sentences.append(f"Remove {phrase} and show what was behind it.")
+    if wall_color:
+        sentences.append(f"Paint the walls {wall_color}, keeping their exact shape, texture and everything on them.")
+    sentences.append(
+        "Keep the result photorealistic, with each new piece matching this photo's light direction, "
+        "shadows, colour temperature, lens and grain."
+    )
+    return " ".join(sentences)
