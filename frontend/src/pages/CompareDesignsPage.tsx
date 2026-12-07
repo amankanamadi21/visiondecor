@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api/client";
+import { api, API_BASE } from "../api/client";
+import { CompareSlider } from "../components/CompareSlider";
+import { CountUp } from "../motion/motion";
 import { FloorPlanView } from "../components/FloorPlanView";
 import { Skeleton } from "../components/Skeleton";
 import { Icon } from "../components/Icon";
@@ -118,11 +120,29 @@ export function CompareDesignsPage() {
       <Link to={`/designs/${sessionId}`} className="link-back"><Icon name="arrow-left" size={16} />Back to design</Link>
       <div className="page-head" style={{ marginTop: 8 }}>
         <div>
-          <span className="eyebrow">Compare iterations</span>
+          <span className="eyebrow eyebrow--accent">Compare iterations</span>
           <h1>{title}</h1>
-          <p className="page-head__sub">Items that appear in only one design are marked.</p>
+          <p className="page-head__sub">What changed between two iterations. Items that appear in only one design are marked.</p>
         </div>
       </div>
+
+      {left.recommendation && right.recommendation && (
+        <DiffStrip newer={left} older={right} currency={session.currency} />
+      )}
+
+      {left.layout?.visualization && right.layout?.visualization && (
+        <div className="compare-hero" data-reveal>
+          <CompareSlider
+            key={`${left.iteration}-${right.iteration}`}
+            before={`${API_BASE}${right.layout.visualization.image_url}`}
+            after={`${API_BASE}${left.layout.visualization.image_url}`}
+            beforeAlt={`Design B, iteration ${right.iteration}`}
+            afterAlt={`Design A, iteration ${left.iteration}`}
+            beforeLabel={`B · Iteration ${right.iteration}`}
+            afterLabel={`A · Iteration ${left.iteration}`}
+          />
+        </div>
+      )}
 
       <div className="compare-columns">
         <CompareColumn label="A" side={left} otherIds={rightIds} otherLabel="B" iterations={iterations} currency={session.currency} onSelect={(iter) => loadSide(iter, setLeft)} />
@@ -150,7 +170,7 @@ function CompareColumn({
   onSelect: (iteration: number) => void;
 }) {
   return (
-    <section className="compare-column" aria-label={`Design ${label}`}>
+    <section className="compare-column" aria-label={`Design ${label}`} data-reveal style={{ ["--i" as string]: label === "A" ? 0 : 1 }}>
       <div className="compare-column__header">
         <h2 style={{ fontSize: 20 }}>Design {label}</h2>
         <select value={side.iteration ?? ""} onChange={(e) => onSelect(Number(e.target.value))} aria-label={`Iteration shown as design ${label}`}>
@@ -168,14 +188,14 @@ function CompareColumn({
           <div className="compare-column__stats">
             <div className="stat">
               <div className="stat__label">Total cost</div>
-              <div className="stat__value num" style={{ fontSize: 22 }}>{formatMoney(currency, side.recommendation.total_cost)}</div>
+              <CountUp className="stat__value num" value={side.recommendation.total_cost} format={(n) => formatMoney(currency, Math.round(n))} />
               <div className={`stat__sub ${side.recommendation.within_budget ? "within-budget" : "over-budget"}`}>
                 {side.recommendation.within_budget ? "Within budget" : "Over budget"}
               </div>
             </div>
             <div className="stat">
               <div className="stat__label">Layout score</div>
-              <div className="stat__value num" style={{ fontSize: 22 }}>{side.layout.layout_score.toFixed(3)}</div>
+              <CountUp className="stat__value num" value={side.layout.layout_score} format={(n) => n.toFixed(3)} />
               <div className="stat__sub">of 1.000</div>
             </div>
           </div>
@@ -195,11 +215,46 @@ function CompareColumn({
             })}
           </ul>
 
-          {side.layout.floorplan_svg && <FloorPlanView svg={side.layout.floorplan_svg} />}
+          {side.layout.floorplan_svg && <FloorPlanView key={side.iteration} svg={side.layout.floorplan_svg} animate />}
         </>
       ) : (
         <Skeleton className="skeleton--block" />
       )}
+    </section>
+  );
+}
+
+/** The headline difference between the two chosen iterations, read from
+ * their real recommendations: cost change and items added or removed. */
+function DiffStrip({ newer, older, currency }: { newer: Side; older: Side; currency: string }) {
+  const a = newer.recommendation!, b = older.recommendation!;
+  const delta = a.total_cost - b.total_cost;
+  const bIds = new Set(b.items.map((i) => i.catalog_item.id));
+  const aIds = new Set(a.items.map((i) => i.catalog_item.id));
+  const added = a.items.filter((i) => !bIds.has(i.catalog_item.id));
+  const removed = b.items.filter((i) => !aIds.has(i.catalog_item.id));
+  const scoreDelta = newer.layout && older.layout ? newer.layout.layout_score - older.layout.layout_score : null;
+  return (
+    <section className="diff-strip" aria-label="Differences from B to A" data-reveal>
+      <div className="diff-strip__stat">
+        <span className="stat__label">Cost change, B → A</span>
+        <CountUp
+          className={`diff-strip__value display-num ${delta > 0 ? "diff--up" : delta < 0 ? "diff--down" : ""}`}
+          value={delta}
+          format={(n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${formatMoney(currency, Math.abs(Math.round(n)))}`}
+        />
+      </div>
+      {scoreDelta !== null && (
+        <div className="diff-strip__stat">
+          <span className="stat__label">Layout score change</span>
+          <CountUp className="diff-strip__value display-num" value={scoreDelta} format={(n) => `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(3)}`} />
+        </div>
+      )}
+      <div className="diff-strip__items">
+        {added.length === 0 && removed.length === 0 && <span className="muted">Same pieces in both.</span>}
+        {added.map((i) => <span key={`a${i.id}`} className="diff-chip diff-chip--added">+ {i.catalog_item.name}</span>)}
+        {removed.map((i) => <span key={`r${i.id}`} className="diff-chip diff-chip--removed">− {i.catalog_item.name}</span>)}
+      </div>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { CountUp } from "../motion/motion";
 import { useState } from "react";
 import type { RecommendationItem, ScoreFactor } from "../api/types";
 import { Icon } from "./Icon";
@@ -73,7 +74,7 @@ export function RecommendationCard({ item, index = 0 }: { item: RecommendationIt
   const citations = item.score_breakdown.principle_citations ?? [];
 
   return (
-    <article className="recommendation-card" style={{ ["--i" as string]: index }}>
+    <article className="recommendation-card" data-reveal style={{ ["--i" as string]: Math.min(index, 3) }}>
       <div className="recommendation-card__media">
         {imageFailed || !c.image_url ? (
           // The retailer's own photo didn't load (some block hotlinking):
@@ -100,7 +101,7 @@ export function RecommendationCard({ item, index = 0 }: { item: RecommendationIt
         </div>
 
         <div className="recommendation-card__price">
-          <span className="num">{formatMoney(c.currency, c.price)}</span>
+          <CountUp className="num" value={c.price} format={(n) => formatMoney(c.currency, Math.round(n))} />
           {isMock ? (
             <span className="mock-badge" title="Placeholder demo data, not a real product or price.">
               Mock data

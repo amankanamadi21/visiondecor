@@ -30,26 +30,26 @@ export function RegisterPage() {
 
   return (
     <AuthLayout>
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <h1>Create your account</h1>
+      <form className="auth-form" data-reveal onSubmit={handleSubmit}>
+        <span className="eyebrow eyebrow--accent">Create your account</span>
+        <h1>Design the room you live in.</h1>
         <p className="auth-form__subtitle">Free to use. Start your first design in a couple of minutes.</p>
         {error && (
-          <div className="auth-form__error" role="alert">
+          <div className="auth-form__error auth-form__error--shake" role="alert">
             <Icon name="alert" size={16} />
             {error}
           </div>
         )}
-        <label>
-          Name
-          <input type="text" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
+        <label className="float-field">
+          <input placeholder=" " type="text" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <span className="float-field__label">Name</span>
         </label>
-        <label>
-          Email
-          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <label className="float-field">
+          <input placeholder=" " type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <span className="float-field__label">Email</span>
         </label>
-        <label>
-          Password
-          <input
+        <label className="float-field">
+          <input placeholder=" "
             type="password"
             autoComplete="new-password"
             value={password}
@@ -58,9 +58,11 @@ export function RegisterPage() {
             required
             aria-describedby="password-hint"
           />
+          <span className="float-field__label">Password</span>
           <span id="password-hint" className="field__hint">At least 8 characters.</span>
         </label>
-        <button type="submit" disabled={submitting}>
+        <button type="submit" className="button-primary button--lg" disabled={submitting} aria-busy={submitting}>
+          {submitting && <span className="spinner" aria-hidden="true" />}
           {submitting ? "Creating account…" : "Create account"}
         </button>
         <p className="auth-form__switch">

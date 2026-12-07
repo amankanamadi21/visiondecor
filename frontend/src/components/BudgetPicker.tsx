@@ -1,3 +1,4 @@
+import { CountUp } from "../motion/motion";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { BudgetSuggestions, Home } from "../api/types";
@@ -77,14 +78,14 @@ export function BudgetPicker({
       </p>
       <div className="budget-picker__grid">
         {cards.map((c) => (
-          <label key={c.key} className={`budget-option${choice === c.key ? " selected" : ""}`}>
+          <label key={c.key} className={`budget-option${choice === c.key ? " selected" : ""}`} data-reveal style={{ ["--i" as string]: cards.indexOf(c) }}>
             <input type="radio" name="budget_choice" checked={choice === c.key} onChange={() => setChoice(c.key)} />
             <span className="budget-option__label">
               {c.label}
               {c.key === "recommended" && <span className="badge badge--accent">Suggested</span>}
             </span>
             {c.total != null ? (
-              <span className="budget-option__total num">{formatMoney(currency, c.total)}</span>
+              <CountUp className="budget-option__total display-num" value={c.total} format={(n) => formatMoney(currency, Math.round(n))} />
             ) : (
               <span className="budget-option__total budget-option__total--open">Your amount</span>
             )}

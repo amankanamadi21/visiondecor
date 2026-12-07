@@ -11,13 +11,13 @@
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#161c1a">
+<meta name="theme-color" content="#f6f2ec">
 <!-- <link rel="canonical" href="https://[the project's domain]/"> -->
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..600&family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="landing-assets/system.css">
 <link rel="stylesheet" href="landing-assets/ui/cards.css">
 <link rel="stylesheet" href="landing-assets/motion/motion.css">
@@ -26,16 +26,17 @@
 <link rel="stylesheet" href="landing-assets/icons/icon.css">
 <style>
 :root {
-  --p-bg: #161c1a; --p-surface: #1f2725; --p-ink: #e3e2da; --p-muted: #8e948d;
-  --p-accent: #9fc7b8; --p-accent-ink: #161c1a; --p-action: #9fc7b8; --p-action-ink: #161c1a;
-  --p-inv-bg: #e3e2da; --p-inv-surface: #d3d2cb; --p-inv-ink: #161c1a; --p-inv-muted: #555a55;
-  --p-inv-accent: #161c1a; --p-inv-accent-ink: #e3e2da; --p-inv-action: #161c1a; --p-inv-action-ink: #e3e2da;
-  --font-display: "Host Grotesk", system-ui, sans-serif;
-  --font-text: "Host Grotesk", system-ui, sans-serif;
+  /* warm editorial, light-first (2026-12-07) — matches the app's tokens.css */
+  --p-bg: #f6f2ec; --p-surface: #ffffff; --p-ink: #22201c; --p-muted: #6b645b;
+  --p-accent: #4e6b5a; --p-accent-ink: #ffffff; --p-action: #4e6b5a; --p-action-ink: #ffffff;
+  --p-inv-bg: #22201c; --p-inv-surface: #2d2927; --p-inv-ink: #ede7de; --p-inv-muted: #a69e93;
+  --p-inv-accent: #9fbfa9; --p-inv-accent-ink: #13201a; --p-inv-action: #9fbfa9; --p-inv-action-ink: #13201a;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-text: "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.035em;
-  --display-tracking-xl: -0.04em;
+  --display-weight: 400;
+  --display-tracking: -0.02em;
+  --display-tracking-xl: -0.03em;
 }
 </style>
 <link rel="stylesheet" href="landing-assets/ui/base.css">
@@ -91,7 +92,9 @@
     .app > .app__pane + .app__pane { border-top: 0; }
   }
   /* detection panel, as the app shows it after an upload */
-  .vd-det { padding: 24px; font-size: 13px; color: var(--u-muted); }
+  .vd-det { padding: 32px; font-size: 13px; color: var(--u-muted); }
+  /* the panel is short: let its frame hug it instead of leaving an empty band above (2026-12-07) */
+  .frame--split:has(> .vd-det) { --ratio: 0px; align-self: center; }
   .vd-det h3 { font-size: 15px; font-weight: 500; color: var(--u-ink); margin: 0 0 12px; }
   .vd-det__row { margin-top: 12px; }
   .vd-det__row > b { display: block; font-weight: 500; color: var(--u-ink); margin-bottom: 6px; }
@@ -170,7 +173,7 @@
       <div class="hero__media span-6 start-7">
         <div class="ui vd-win" role="img" aria-label="VisionDecor's floor plan for a 300 by 350 cm Scandinavian bedroom: a bed, a pendant lamp and a plant placed around the existing wardrobe, the door and window kept clear">
           <div class="vd-win__plan">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 54 336 380" font-family="Host Grotesk, sans-serif" aria-hidden="true"><rect x="28" y="68" width="300" height="350" fill="#ffffff" stroke="#2a2622" stroke-width="4"/><g stroke="#eee6d8" stroke-width="1"><line x1="78" y1="68" x2="78" y2="418"/><line x1="128" y1="68" x2="128" y2="418"/><line x1="178" y1="68" x2="178" y2="418"/><line x1="228" y1="68" x2="228" y2="418"/><line x1="278" y1="68" x2="278" y2="418"/><line x1="28" y1="118" x2="328" y2="118"/><line x1="28" y1="168" x2="328" y2="168"/><line x1="28" y1="218" x2="328" y2="218"/><line x1="28" y1="268" x2="328" y2="268"/><line x1="28" y1="318" x2="328" y2="318"/><line x1="28" y1="368" x2="328" y2="368"/></g><text x="178" y="432" text-anchor="middle" font-size="11" fill="#746c63">300 cm</text><text x="18" y="243" text-anchor="middle" font-size="11" fill="#746c63" transform="rotate(-90 18 243)">350 cm</text><line x1="48" y1="68" x2="128" y2="68" stroke="#b5794a" stroke-width="8" stroke-linecap="round"/><path d="M 48 68 A 80 80 0 0 1 48 148" fill="none" stroke="#b5794a" stroke-width="1.5" stroke-dasharray="6,4" opacity="0.6"/><line x1="178" y1="418" x2="298" y2="418" stroke="#5b8fb0" stroke-width="8" stroke-linecap="round"/><rect x="270.5" y="318" width="55" height="100" fill="#d8cfc0" stroke="#8a7d64" stroke-width="2" rx="4"/><text x="298" y="366" text-anchor="middle" font-size="11" fill="#2a2622">Wardrobe</text><rect x="38" y="158.3" width="48.1" height="38.9" fill="#c2e0d9" stroke="#4d8a74" stroke-width="2" rx="4"/><text x="62.1" y="181" text-anchor="middle" font-size="11" fill="#2a2622">Plant</text><rect x="48.8" y="197.8" width="204.6" height="165.3" fill="#e0b8b0" stroke="#a06a5c" stroke-width="2" rx="4"/><text x="151.1" y="276" text-anchor="middle" font-size="13" fill="#2a2622">NODELAND bed</text><text x="151.1" y="292" text-anchor="middle" font-size="10" fill="#746c63">205 × 165 cm</text><rect x="128.3" y="108.1" width="45" height="45" fill="#f0e2a8" stroke="#a68f2e" stroke-width="2" rx="4"/><text x="150.8" y="134" text-anchor="middle" font-size="11" fill="#2a2622">Lamp</text></svg>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 54 336 380" font-family="Inter, sans-serif" aria-hidden="true"><rect x="28" y="68" width="300" height="350" fill="#ffffff" stroke="#2a2622" stroke-width="4"/><g stroke="#eee6d8" stroke-width="1"><line x1="78" y1="68" x2="78" y2="418"/><line x1="128" y1="68" x2="128" y2="418"/><line x1="178" y1="68" x2="178" y2="418"/><line x1="228" y1="68" x2="228" y2="418"/><line x1="278" y1="68" x2="278" y2="418"/><line x1="28" y1="118" x2="328" y2="118"/><line x1="28" y1="168" x2="328" y2="168"/><line x1="28" y1="218" x2="328" y2="218"/><line x1="28" y1="268" x2="328" y2="268"/><line x1="28" y1="318" x2="328" y2="318"/><line x1="28" y1="368" x2="328" y2="368"/></g><text x="178" y="432" text-anchor="middle" font-size="11" fill="#746c63">300 cm</text><text x="18" y="243" text-anchor="middle" font-size="11" fill="#746c63" transform="rotate(-90 18 243)">350 cm</text><line x1="48" y1="68" x2="128" y2="68" stroke="#b5794a" stroke-width="8" stroke-linecap="round"/><path d="M 48 68 A 80 80 0 0 1 48 148" fill="none" stroke="#b5794a" stroke-width="1.5" stroke-dasharray="6,4" opacity="0.6"/><line x1="178" y1="418" x2="298" y2="418" stroke="#5b8fb0" stroke-width="8" stroke-linecap="round"/><rect x="270.5" y="318" width="55" height="100" fill="#d8cfc0" stroke="#8a7d64" stroke-width="2" rx="4"/><text x="298" y="366" text-anchor="middle" font-size="11" fill="#2a2622">Wardrobe</text><rect x="38" y="158.3" width="48.1" height="38.9" fill="#c2e0d9" stroke="#4d8a74" stroke-width="2" rx="4"/><text x="62.1" y="181" text-anchor="middle" font-size="11" fill="#2a2622">Plant</text><rect x="48.8" y="197.8" width="204.6" height="165.3" fill="#e0b8b0" stroke="#a06a5c" stroke-width="2" rx="4"/><text x="151.1" y="276" text-anchor="middle" font-size="13" fill="#2a2622">NODELAND bed</text><text x="151.1" y="292" text-anchor="middle" font-size="10" fill="#746c63">205 × 165 cm</text><rect x="128.3" y="108.1" width="45" height="45" fill="#f0e2a8" stroke="#a68f2e" stroke-width="2" rx="4"/><text x="150.8" y="134" text-anchor="middle" font-size="11" fill="#2a2622">Lamp</text></svg>
           </div>
         </div>
         <div class="ly-float ly-float--tr">

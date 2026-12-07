@@ -7,6 +7,40 @@ import { Icon } from "../components/Icon";
 import { STATUS_LABEL, formatMoney, roomIcon, roomLabel } from "../components/roomTypes";
 import type { DesignSession, Home } from "../api/types";
 import { HomeForm, type HomeFields } from "../components/HomeForm";
+import { RoomSketch } from "../components/RoomSketch";
+import { useToast } from "../components/Toast";
+import { useAuth } from "../context/AuthContext";
+import { API_BASE } from "../api/client";
+
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+
+/** The room's own uploaded photo as the card cover; sample rooms and
+ * designs without a photo get the line drawing instead. */
+function DesignCover({ session }: { session: DesignSession }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="design-card__cover">
+      {!failed && (
+        <img
+          src={`${API_BASE}/api/sessions/${session.id}/original-photo`}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
+      )}
+      {failed && (
+        <div className="design-card__cover-fallback">
+          <RoomSketch className="room-sketch" animate={false} />
+        </div>
+      )}
+      <span className={`badge badge--${session.status}`}>{STATUS_LABEL[session.status]}</span>
+    </div>
+  );
+}
 
 function designName(s: DesignSession): string {
   return s.title ?? `${roomLabel(s.room_type)} design`;
@@ -25,6 +59,8 @@ export function DashboardPage() {
   const [homes, setHomes] = useState<Home[]>([]);
   const [creatingHome, setCreatingHome] = useState(false);
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const toast = useToast();
 
   useEffect(() => {
     api
@@ -51,6 +87,7 @@ export function DashboardPage() {
     try {
       await api.delete(`/api/sessions/${session.id}`);
       setSessions((prev) => prev?.filter((s) => s.id !== session.id) ?? null);
+      toast(`"${designName(session)}" was deleted.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not delete this design.");
     } finally {
@@ -60,10 +97,13 @@ export function DashboardPage() {
 
   return (
     <div className="dashboard-page">
-      <div className="page-head">
+      <div className="dash-hero">
         <div>
-          <h1>Your designs</h1>
-          <p className="page-head__sub">
+          <span className="eyebrow eyebrow--accent">
+            {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+          </span>
+          <h1>{greeting()}{user?.name ? <>, <em>{user.name.split(" ")[0]}</em></> : null}.</h1>
+          <p className="dash-hero__sub">
             {sessions && sessions.length > 0
               ? `${sessions.length} ${sessions.length === 1 ? "design" : "designs"}, newest first.`
               : "Each design is one room: its photo, your preferences, and every refinement."}
@@ -80,6 +120,7 @@ export function DashboardPage() {
           </Link>
         </div>
       </div>
+      {sessions && sessions.length > 0 && <h2 className="section-title">Your designs</h2>}
 
       {creatingHome && <HomeForm submitLabel="Create home" onSubmit={createHome} onCancel={() => setCreatingHome(false)} />}
 
@@ -128,15 +169,13 @@ export function DashboardPage() {
       )}
 
       {sessions?.length === 0 && (
-        <div className="empty-state">
-          <div className="empty-state__icon">
-            <Icon name="layers" size={26} />
-          </div>
-          <h2>No designs yet</h2>
+        <div className="empty-state" data-reveal>
+          <RoomSketch />
+          <h2>Design your first room</h2>
           <p>Upload a photo of your room, or start from a built-in sample room, and get furniture picked for your style and budget.</p>
           <Link to="/designs/new" className="button-primary">
             <Icon name="plus" />
-            Start your first design
+            Start a design
           </Link>
         </div>
       )}
@@ -144,19 +183,14 @@ export function DashboardPage() {
       {sessions && sessions.length > 0 && (
         <ul className="design-grid">
           {sessions.map((s, i) => (
-            <li key={s.id} className="design-card" style={{ ["--i" as string]: i }}>
-              <div className="design-card__top">
-                <span className="design-card__icon">
-                  <Icon name={roomIcon(s.room_type)} size={22} />
-                </span>
-                <span className={`badge badge--${s.status}`}>{STATUS_LABEL[s.status]}</span>
-              </div>
-              <div>
+            <li key={s.id} className="design-card" data-reveal style={{ ["--i" as string]: i }}>
+              <DesignCover session={s} />
+              <div className="design-card__body">
                 <h2 className="design-card__title">
                   <Link to={`/designs/${s.id}`}>{designName(s)}</Link>
                 </h2>
                 <div className="design-card__meta">
-                  <span>{s.preferred_style ?? "No style set"}</span>
+                  <span className="design-card__room"><Icon name={roomIcon(s.room_type)} size={15} />{s.preferred_style ?? "No style set"}</span>
                   {s.budget != null && <span className="num">{formatMoney(s.currency, s.budget)}</span>}
                 </div>
               </div>

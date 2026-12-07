@@ -10,6 +10,9 @@ import { DetectedObjectsPanel } from "../components/DetectedObjectsPanel";
 import { JobProgress } from "../components/JobProgress";
 import { Skeleton } from "../components/Skeleton";
 import { Icon, type IconName } from "../components/Icon";
+import { DesignHero } from "../components/DesignHero";
+import { useToast } from "../components/Toast";
+import { CountUp } from "../motion/motion";
 import { STATUS_LABEL, formatMoney, roomLabel } from "../components/roomTypes";
 import type { DesignSession, Job, Layout, Recommendation, StyleResult } from "../api/types";
 
@@ -53,6 +56,12 @@ export function DesignDetailPage() {
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("recommendations");
+  const toast = useToast();
+
+  function openChat() {
+    setActiveTab("feedback");
+    requestAnimationFrame(() => document.getElementById("tab-feedback")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
 
   const load = useCallback(async () => {
     try {
@@ -137,6 +146,7 @@ export function DesignDetailPage() {
       link.download = `visiondecor-design-${sessionId}.pdf`;
       link.click();
       URL.revokeObjectURL(url);
+      toast("PDF report downloaded.");
     } catch {
       setReportError("Could not download the report. Please try again.");
     } finally {
@@ -210,6 +220,7 @@ export function DesignDetailPage() {
 
       <div className="detail-head">
         <div>
+          <span className="eyebrow eyebrow--accent">{session.preferred_style ? `${session.preferred_style} · ` : ""}{roomLabel(session.room_type)}</span>
           <h1>{title}</h1>
           <div className="detail-head__meta">
             <span className={`badge badge--${session.status}`}>{STATUS_LABEL[session.status]}</span>
@@ -233,6 +244,18 @@ export function DesignDetailPage() {
           <Icon name="alert" size={16} />
           {reportError}
         </div>
+      )}
+
+      {session.status === "ready" && recommendation && (
+        <DesignHero
+          layout={layout}
+          recommendation={recommendation}
+          currency={session.currency}
+          originalSrc={originalPhotoSrc}
+          vizSrc={vizSrc}
+          beforeLabel={beforeLabel}
+          onRefine={openChat}
+        />
       )}
 
       {isSampleRoom && (
@@ -310,14 +333,14 @@ export function DesignDetailPage() {
           {activeTab === "recommendations" && (
             <section id="panel-recommendations" role="tabpanel" aria-labelledby="tab-recommendations" className="design-detail-page__panel">
               <div className="stat-row">
-                <div className="stat">
+                <div className="stat" data-reveal>
                   <div className="stat__label">Total cost</div>
-                  <div className="stat__value num">{formatMoney(session.currency, recommendation.total_cost)}</div>
+                  <CountUp className="stat__value num" value={recommendation.total_cost} format={(n) => formatMoney(session.currency, Math.round(n))} />
                   <div className="stat__sub">
                     of <span className="num">{formatMoney(session.currency, recommendation.budget)}</span> budget
                   </div>
                 </div>
-                <div className="stat">
+                <div className="stat" data-reveal>
                   <div className="stat__label">Budget</div>
                   <div className={`stat__value ${recommendation.within_budget ? "within-budget" : "over-budget"}`}>
                     {recommendation.within_budget ? "Within budget" : "Over budget"}
@@ -328,7 +351,7 @@ export function DesignDetailPage() {
                       : <><span className="num">{formatMoney(session.currency, recommendation.total_cost - recommendation.budget)}</span> over</>}
                   </div>
                 </div>
-                <div className="stat">
+                <div className="stat" data-reveal>
                   <div className="stat__label">Iteration</div>
                   <div className="stat__value num">{recommendation.iteration}</div>
                   <div className="stat__sub">
@@ -380,14 +403,14 @@ export function DesignDetailPage() {
                   {editingLayout && layout.room ? (
                     <FloorPlanEditor sessionId={sessionId} layout={layout} onUpdated={setLayout} />
                   ) : (
-                    layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} />
+                    layout.floorplan_svg && <FloorPlanView svg={layout.floorplan_svg} animate />
                   )}
                 </div>
 
                 <div className="layout-side">
                   <div className="layout-score">
                     <span className="stat__label">Layout score</span>
-                    <div className="layout-score__value num">{layout.layout_score.toFixed(3)}</div>
+                    <CountUp className="layout-score__value display-num" value={layout.layout_score} format={(n) => n.toFixed(3)} />
                     <span className="stat__sub">
                       {layout.algorithm.replace(/_/g, " ")}, <span className="num">{layout.iterations}</span> iterations
                     </span>

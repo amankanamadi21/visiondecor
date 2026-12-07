@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "../components/JobProgress";
@@ -108,6 +108,12 @@ export function NewDesignPage() {
   // Other angles of the same room (2026-11-11 multi-photo rooms) — sent
   // after the main photo as `extra_view` uploads; the backend allows two.
   const [extraFiles, setExtraFiles] = useState<File[]>([]);
+  // Local previews only (object URLs of the user's own files): the chosen
+  // photo in the drop zone, and the photo being analysed under the scan line.
+  const [scanPhoto, setScanPhoto] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const previewUrl = useMemo(() => (selectedFile ? URL.createObjectURL(selectedFile) : null), [selectedFile]);
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
   const [extraStyleJobIds, setExtraStyleJobIds] = useState<number[]>([]);
   const [extraUploadNote, setExtraUploadNote] = useState<string | null>(null);
   const [jobId, setJobId] = useState<number | null>(null);
@@ -174,6 +180,7 @@ export function NewDesignPage() {
 
   async function uploadImage(fileToUpload: File, dimensions?: { width: string; length: string }, extras: File[] = []) {
     if (!session) return;
+    setScanPhoto(URL.createObjectURL(fileToUpload));
     setError(null);
     setSubmitting(true);
     try {
@@ -354,7 +361,7 @@ export function NewDesignPage() {
       <div className="page-head">
         <div>
           <span className="eyebrow">{home ? `New room in ${home.name}` : "New design"}</span>
-          <h1>Design a room</h1>
+          <h1>Design a <em>room</em></h1>
         </div>
       </div>
 
@@ -475,12 +482,26 @@ export function NewDesignPage() {
           <p className="wizard-step__hint">
             Optional, but without both you'll get a style prediction only: a layout needs the room's size.
           </p>
-          <label className="dropzone">
-            <span className="dropzone__icon">
-              <Icon name={selectedFile ? "image" : "upload"} size={22} />
-            </span>
-            {selectedFile ? selectedFile.name : "Choose a room photo"}
-            <small>JPEG, PNG or WebP</small>
+          <label
+            className={`dropzone${dragOver ? " dropzone--over" : ""}${previewUrl ? " dropzone--has-preview" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const f = e.dataTransfer.files?.[0];
+              if (f && /^image\/(jpeg|png|webp)$/.test(f.type)) setSelectedFile(f);
+            }}
+          >
+            {previewUrl ? (
+              <img className="dropzone__preview" src={previewUrl} alt="Preview of the photo you chose" />
+            ) : (
+              <span className="dropzone__icon">
+                <Icon name="upload" size={22} />
+              </span>
+            )}
+            <strong>{selectedFile ? selectedFile.name : "Drop a room photo here, or click to choose"}</strong>
+            <small>{selectedFile ? "Click or drop another photo to replace it" : "JPEG, PNG or WebP"}</small>
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleFileChange} />
           </label>
           {selectedFile && (
@@ -523,6 +544,15 @@ export function NewDesignPage() {
               <span>Sample room: using its labelled demo data.</span>
             </div>
           )}
+          {scanPhoto && (
+            <div className="scan-stage" aria-hidden="true">
+              <img src={scanPhoto} alt="" />
+              <span className="scan-grid" />
+              <span className="scan-line" />
+              <span className="scan-corner scan-corner--tl" /><span className="scan-corner scan-corner--tr" />
+              <span className="scan-corner scan-corner--bl" /><span className="scan-corner scan-corner--br" />
+            </div>
+          )}
           <JobProgress jobId={jobId} onDone={handlePreprocessDone} />
         </div>
       )}
@@ -534,7 +564,7 @@ export function NewDesignPage() {
             Tell us what to do with what's already in the room. We only recommend new items where you want them.
           </p>
           {Object.entries(eligibleCategories(styleResult)).map(([category, labels]) => (
-            <div key={category} className="room-choice">
+            <div key={category} className="room-choice room-choice--in">
               <div className="room-choice__label">
                 <strong>{labels.join(", ")}</strong>
                 <small>{category}</small>

@@ -2632,6 +2632,43 @@ TV category, so the LLM parser mapped "television" to `table`.
 **Ceiling.** The image model may still render the new object imperfectly inside its masked area. Everything
 outside that area is exact. If the item cannot be located in the photo, the mask falls back to the floor band.
 
+## Visual redesign: warm editorial, light-first — 2026-12-07
+**Decision (user-approved).**
+- Frontend look and interaction only. Backend, API types and data flow are unchanged.
+- Palette: warm sand/stone/charcoal with a deep-sage accent; terracotta for emphasis only.
+- Light is the default. Dark mode is warm charcoal, following the system setting, with the toggle kept.
+- Fonts: Fraunces (display) and Inter (interface).
+- `landing.html` was restyled to the same palette and fonts. Its content is unchanged.
+**What was built.**
+- Tokens are in `frontend/src/styles/tokens.css`, keeping the existing `--vd-*` names.
+- `styles/motion.css`: transform/opacity only, 150–400 ms, all instant under `prefers-reduced-motion`.
+- `styles/signature.css`: one button system, cards, floating-label fields, and each page's signature moment.
+- No new dependencies: CSS plus a few hooks in `src/motion/motion.tsx` (scroll reveal, count-up, page transition).
+  - Route pages are lazy-loaded.
+  - The theme switch uses the View Transitions API.
+- Signature moments:
+  - Login/Register: a real floor plan that draws itself, with real layout numbers.
+  - Dashboard: a greeting and photo covers.
+  - Wizard: an animated stepper, a drag-and-drop preview and a scan animation over the photo.
+  - Design page: a hero with a before/after slider when a render exists (else the floor plan), a sticky
+    summary and count-up numbers.
+  - Chat: a typing indicator and auto-scroll.
+  - Compare: a diff strip plus a synced slider.
+- Every honesty label is still shown. A short provenance line under the hero image adds to the full notes;
+  it does not replace them.
+**Honest limits.**
+- The landing/auth hero is not a before/after photo. No licensed photo + render pair exists: the only real
+  renders are of web photos, one with a stock watermark. It uses the real floor plan instead.
+- The wizard cannot draw detection boxes: the API returns labels and confidences, not boxes. Labels only.
+- The "changed area" outline after a chat edit comes from a real pixel diff of the two renders: a 96 px
+  thumbnail with a fixed threshold, meant as a rough pointer only.
+**Found on the way.**
+- `npx tsc --noEmit` at the frontend root checks nothing (the solution-style tsconfig has no files). The real
+  check is `npx tsc --noEmit -p tsconfig.app.json`. It surfaced one existing HomePage type error, now fixed.
+- `npm run build` fails on `frontend/public/.taste-skill/`, a Chrome profile left by the November landing-page
+  tool, which includes a broken link. It also should not ship publicly. Pending the user's OK to delete it.
+  Build verified with publicDir disabled.
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

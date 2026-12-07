@@ -53,7 +53,7 @@ export function HomePage() {
     try {
       const res = await (method === "delete" ? api.delete<{ home: Home }>(path) : api[method]<{ home: Home; skipped_room_ids?: number[] }>(path, body));
       setHome(res.home);
-      const skipped = "skipped_room_ids" in res && res.skipped_room_ids?.length;
+      const skipped = (res as { skipped_room_ids?: number[] }).skipped_room_ids?.length;
       setNotice(skipped ? `${done} ${skipped} room${skipped === 1 ? " has" : "s have"} no dimensions yet, so kept their own budget.` : done);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't work. Please try again.");
@@ -174,7 +174,7 @@ export function HomePage() {
         </div>
       </div>
 
-      <section className="home-section" aria-labelledby="rooms-title">
+      <section className="home-section" data-reveal aria-labelledby="rooms-title">
         <div className="shopping-list__head">
           <div>
             <h2 id="rooms-title">Rooms</h2>
@@ -264,7 +264,7 @@ export function HomePage() {
       </section>
 
       {anyList && (
-        <section className="home-section" aria-labelledby="home-list-title">
+        <section className="home-section" data-reveal aria-labelledby="home-list-title">
           <div className="shopping-list__head">
             <div>
               <h2 id="home-list-title">Shopping list for the whole home</h2>

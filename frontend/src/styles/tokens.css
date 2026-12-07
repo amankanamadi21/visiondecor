@@ -1,0 +1,116 @@
+/* =====================================================================
+   VisionDecor design tokens — warm editorial, light-first (2026-12-07).
+   Light is the default; [data-theme="dark"] is set by the toggle or the
+   system setting (index.html sets it before first paint). The --vd-* names
+   are kept from the previous system so every existing rule keeps working.
+   ===================================================================== */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --vd-bg: #f6f2ec;            /* sand */
+  --vd-bg-alt: #efe9e0;        /* stone */
+  --vd-surface: #ffffff;
+  --vd-surface-2: #f3eee6;
+  --vd-ink: #22201c;
+  --vd-ink-soft: #3d3934;
+  --vd-muted: #6b645b;
+  --vd-accent: #4e6b5a;        /* deep sage */
+  --vd-accent-hover: #415a4b;
+  --vd-accent-soft: rgba(78, 107, 90, 0.1);
+  --vd-accent-line: rgba(78, 107, 90, 0.38);
+  --vd-accent-contrast: #ffffff;
+  --vd-warm: #9a5236;          /* terracotta, for emphasis only (AA on sand: 5.18) */
+  --vd-warm-soft: rgba(184, 107, 75, 0.12);
+  --vd-border: rgba(34, 32, 28, 0.09);
+  --vd-border-strong: rgba(34, 32, 28, 0.18);
+  --vd-error-bg: #fbeae5;
+  --vd-error-line: #efc1b4;
+  --vd-error-ink: #a3321f;
+  --vd-success: #2f6e4c;
+  --vd-success-bg: #e4f1e8;
+  --vd-info-bg: #edf1f4;
+  --vd-info-border: #d3dde5;
+  --vd-info-ink: #2e4f66;
+  --vd-warn-bg: #faf1de;
+  --vd-warn-border: #ecd7a8;
+  --vd-warn-ink: #6c5000;
+  --vd-paper: #fbf9f6;
+  --vd-glass: rgba(255, 255, 255, 0.72);
+  --vd-shadow-sm: 0 1px 2px rgba(60, 44, 28, 0.06), 0 1px 1px rgba(60, 44, 28, 0.04);
+  --vd-shadow-md: 0 2px 4px rgba(60, 44, 28, 0.04), 0 12px 28px -10px rgba(60, 44, 28, 0.16);
+  --vd-shadow-lg: 0 4px 8px rgba(60, 44, 28, 0.04), 0 32px 64px -24px rgba(60, 44, 28, 0.28);
+  --vd-glow: 0 8px 24px -8px rgba(78, 107, 90, 0.55);
+  --vd-ambient-1: rgba(184, 107, 75, 0.14);
+  --vd-ambient-2: rgba(78, 107, 90, 0.16);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --vd-bg: #1a1816;            /* warm charcoal */
+  --vd-bg-alt: #201d1b;
+  --vd-surface: #242120;
+  --vd-surface-2: #2d2927;
+  --vd-ink: #ede7de;
+  --vd-ink-soft: #d6cfc5;
+  --vd-muted: #a69e93;
+  --vd-accent: #9fbfa9;
+  --vd-accent-hover: #b4cfbc;
+  --vd-accent-soft: rgba(159, 191, 169, 0.12);
+  --vd-accent-line: rgba(159, 191, 169, 0.38);
+  --vd-accent-contrast: #13201a;
+  --vd-warm: #e0a084;
+  --vd-warm-soft: rgba(224, 160, 132, 0.14);
+  --vd-border: rgba(237, 231, 222, 0.09);
+  --vd-border-strong: rgba(237, 231, 222, 0.18);
+  --vd-error-bg: rgba(232, 120, 100, 0.12);
+  --vd-error-line: rgba(232, 120, 100, 0.35);
+  --vd-error-ink: #f0a594;
+  --vd-success: #93d0a9;
+  --vd-success-bg: rgba(147, 208, 169, 0.12);
+  --vd-info-bg: rgba(150, 184, 210, 0.1);
+  --vd-info-border: rgba(150, 184, 210, 0.28);
+  --vd-info-ink: #bcd3e4;
+  --vd-warn-bg: rgba(226, 190, 106, 0.1);
+  --vd-warn-border: rgba(226, 190, 106, 0.3);
+  --vd-warn-ink: #e9cd8b;
+  --vd-paper: #fbf9f6;
+  --vd-glass: rgba(36, 33, 32, 0.72);
+  --vd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --vd-shadow-md: 0 12px 32px -12px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --vd-shadow-lg: 0 32px 64px -24px rgba(0, 0, 0, 0.75);
+  --vd-glow: 0 8px 24px -8px rgba(159, 191, 169, 0.45);
+  --vd-ambient-1: rgba(224, 160, 132, 0.08);
+  --vd-ambient-2: rgba(159, 191, 169, 0.09);
+}
+
+:root {
+  --vd-font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --vd-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --vd-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* type scale */
+  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 15px; --fs-md: 17px; --fs-lg: 20px;
+  --fs-xl: clamp(24px, 1.2vw + 18px, 30px);
+  --fs-2xl: clamp(32px, 2.4vw + 18px, 48px);
+  --fs-3xl: clamp(40px, 4vw + 16px, 68px);
+
+  /* radii */
+  --vd-radius-sm: 10px;
+  --vd-radius-md: 16px;
+  --vd-radius-lg: 24px;
+
+  /* motion */
+  --dur-1: 150ms; --dur-2: 250ms; --dur-3: 400ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --vd-ease: var(--ease-out);
+  --vd-fast: var(--dur-1);
+  --vd-base: var(--dur-2);
+
+  /* layers */
+  --z-header: 20; --z-sticky: 30; --z-dialog: 100; --z-toast: 200;
+
+  --vd-header: 68px;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px; --s-9: 96px;
+}

@@ -29,30 +29,32 @@ export function LoginPage() {
 
   return (
     <AuthLayout>
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <h1>Welcome back</h1>
+      <form className="auth-form" data-reveal onSubmit={handleSubmit}>
+        <span className="eyebrow eyebrow--accent">Welcome back</span>
+        <h1>Your rooms are waiting.</h1>
         <p className="auth-form__subtitle">Log in to continue your designs.</p>
         {error && (
-          <div className="auth-form__error" role="alert">
+          <div className="auth-form__error auth-form__error--shake" role="alert">
             <Icon name="alert" size={16} />
             {error}
           </div>
         )}
-        <label>
-          Email
-          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <label className="float-field">
+          <input placeholder=" " type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <span className="float-field__label">Email</span>
         </label>
-        <label>
-          Password
-          <input
+        <label className="float-field">
+          <input placeholder=" "
             type="password"
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
+          <span className="float-field__label">Password</span>
         </label>
-        <button type="submit" disabled={submitting}>
+        <button type="submit" className="button-primary button--lg" disabled={submitting} aria-busy={submitting}>
+          {submitting && <span className="spinner" aria-hidden="true" />}
           {submitting ? "Logging in…" : "Log in"}
         </button>
         <p className="auth-form__switch">

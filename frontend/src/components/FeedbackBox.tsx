@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "./JobProgress";
 import { Icon } from "./Icon";
@@ -80,6 +80,12 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
   const [submitting, setSubmitting] = useState(false);
   const [jobId, setJobId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  // Keep the newest message in view as the conversation grows.
+  useEffect(() => {
+    const el = threadRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages, jobId, submitting]);
 
   const replyText = (f: FeedbackEntry) => f.reply || `Understood: ${describeDeltas(f.structured_deltas, items, currency)}`;
 
@@ -140,15 +146,20 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
           {error}
         </div>
       )}
-      <div className="feedback-chat__thread" aria-live="polite">
+      <div className="feedback-chat__thread" aria-live="polite" ref={threadRef}>
         {messages.map((m, i) => (
-          <div key={i} className={`feedback-chat__bubble feedback-chat__bubble--${m.role}`}>
-            {m.text}
+          <div key={i} className={`feedback-chat__row feedback-chat__row--${m.role}`}>
+            {m.role === "assistant" && <span className="feedback-chat__avatar" aria-hidden="true"><Icon name="sparkle" size={14} /></span>}
+            <div className={`feedback-chat__bubble feedback-chat__bubble--${m.role}`}>{m.text}</div>
           </div>
         ))}
-        {jobId !== null && (
-          <div className="feedback-chat__bubble feedback-chat__bubble--assistant feedback-chat__bubble--pending">
-            <JobProgress jobId={jobId} onDone={handleDone} />
+        {(submitting || jobId !== null) && (
+          <div className="feedback-chat__row feedback-chat__row--assistant">
+            <span className="feedback-chat__avatar" aria-hidden="true"><Icon name="sparkle" size={14} /></span>
+            <div className="feedback-chat__bubble feedback-chat__bubble--assistant feedback-chat__bubble--pending">
+              <span className="loader-dots feedback-chat__typing" aria-hidden="true"><i /><i /><i /></span>
+              {jobId !== null ? <JobProgress jobId={jobId} onDone={handleDone} /> : <span className="visually-hidden">Reading your message…</span>}
+            </div>
           </div>
         )}
       </div>

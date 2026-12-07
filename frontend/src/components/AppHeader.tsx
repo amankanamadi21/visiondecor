@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Icon } from "./Icon";
@@ -6,32 +6,42 @@ import { Icon } from "./Icon";
 type Theme = "light" | "dark";
 
 function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(currentTheme);
 
-  function toggle() {
+  function toggle(e: ReactMouseEvent<HTMLButtonElement>) {
     const next: Theme = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
+    const apply = () => {
+      document.documentElement.dataset.theme = next;
+      setTheme(next);
+    };
     try {
       localStorage.setItem("vd-theme", next);
     } catch {
       // Private mode or blocked storage: the choice still applies to this visit.
     }
-    setTheme(next);
+    // The new theme spreads out from the toggle as a circle (View Transitions
+    // API); browsers without it, and reduced motion, just switch instantly.
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+    if (!doc.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return apply();
+    const r = e.currentTarget.getBoundingClientRect();
+    document.documentElement.style.setProperty("--vt-x", `${r.left + r.width / 2}px`);
+    document.documentElement.style.setProperty("--vt-y", `${r.top + r.height / 2}px`);
+    doc.startViewTransition(apply);
   }
 
   return (
     <button
       type="button"
-      className="icon-button"
+      className="icon-button theme-toggle"
       onClick={toggle}
       aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
       title={theme === "dark" ? "Light theme" : "Dark theme"}
     >
-      <Icon name={theme === "dark" ? "sun" : "moon"} />
+      <Icon key={theme} name={theme === "dark" ? "sun" : "moon"} className="theme-toggle__icon" />
     </button>
   );
 }
