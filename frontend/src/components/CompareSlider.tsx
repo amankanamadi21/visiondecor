@@ -23,13 +23,16 @@ export function CompareSlider({
   intro = true, position, onPositionChange, className = "",
 }: CompareSliderProps) {
   const [own, setOwn] = useState(50);
+  const box = useRef<HTMLDivElement>(null);
+  const touched = useRef(false);
   const pos = position ?? own;
   const set = (p: number) => {
+    if (!Number.isFinite(p)) return; // zero-width box (hidden, not laid out yet) gives NaN
+    touched.current = true; // a key press or drag ends the intro sweep
     const v = Math.max(0, Math.min(100, p));
     setOwn(v);
     onPositionChange?.(v);
   };
-  const box = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const [sweeping, setSweeping] = useState(false);
 
@@ -40,7 +43,7 @@ export function CompareSlider({
     let i = 0;
     setSweeping(true);
     const id = window.setInterval(() => {
-      if (dragging.current || i >= frames.length) {
+      if (touched.current || i >= frames.length) {
         window.clearInterval(id);
         setSweeping(false);
         return;
@@ -56,7 +59,7 @@ export function CompareSlider({
   }
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    const step = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+    const step = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -10, PageUp: 10 }[e.key];
     if (step !== undefined) set(pos + step);
     else if (e.key === "Home") set(0);
     else if (e.key === "End") set(100);
@@ -70,6 +73,7 @@ export function CompareSlider({
       className={`compare-slider${sweeping ? " compare-slider--sweep" : ""} ${className}`}
       style={{ ["--pos" as string]: `${pos}%` }}
       onPointerDown={(e) => {
+        if (e.button !== 0) return; // right-click opens the menu, it doesn't drag
         dragging.current = true;
         setSweeping(false);
         e.currentTarget.setPointerCapture(e.pointerId);

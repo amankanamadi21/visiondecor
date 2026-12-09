@@ -254,7 +254,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--v
 .stepper__item--current .stepper__bar { background: linear-gradient(90deg, var(--vd-accent) 50%, var(--vd-border-strong) 50%); }
 .stepper__item--current { color: var(--vd-ink); font-weight: 500; }
 
-.wizard-step { padding: clamp(20px, 3vw, 36px); animation: vd-rise 320ms var(--vd-ease) both; }
+.wizard-step { padding: clamp(20px, 3vw, 36px); animation: vd-rise 320ms var(--vd-ease) backwards; }
 .wizard-step > h2 { margin-bottom: var(--s-2); }
 .wizard-step__hint { color: var(--vd-muted); font-size: 14px; margin: var(--s-2) 0 var(--s-4); }
 .wizard-step h3 { margin: var(--s-6) 0 var(--s-3); font-size: 16px; }
@@ -601,6 +601,8 @@ button.style-quiz__photo.selected::after { content: "✓"; position: absolute; t
 /* ---------- print (the PDF export is server-side; this keeps a browser print tidy) ---------- */
 
 @media print {
+  [data-reveal] { opacity: 1 !important; transform: none !important; }
+  .score-bar__fill { transform: none !important; }
   .app-header, .design-detail-page__no-print { display: none !important; }
   .recommendation-card, .floorplan-frame, .before-after__panel { break-inside: avoid; }
 }

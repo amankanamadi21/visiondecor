@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request
 
-from backend.api.sessions import ALLOWED_STYLES, _session_dict, get_owned_session
+from backend.api.sessions import ALLOWED_STYLES, _session_dict, get_owned_session, validate_budget
 from backend.db import get_session
-from backend.errors import not_found, validation_error
+from backend.errors import not_found, validation_error, json_body
 from backend.models.home import Home
 from backend.models.recommendation import Recommendation
 from backend.models.session import DesignSession
@@ -37,12 +37,10 @@ def _apply_fields(home: Home, data: dict) -> None:
             raise validation_error("name is required (at most 200 characters).", {"field": "name"})
         home.name = name
     if "budget" in data:
-        budget = data["budget"]
-        if budget is not None and (not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget < 0):
-            raise validation_error("budget must be a non-negative number.", {"field": "budget"})
-        home.budget = budget
+        home.budget = validate_budget(data["budget"])
     if "preferred_style" in data:
-        if data["preferred_style"] is not None and data["preferred_style"] not in ALLOWED_STYLES:
+        style = data["preferred_style"]
+        if style is not None and (not isinstance(style, str) or style not in ALLOWED_STYLES):
             raise validation_error(f"preferred_style must be one of {sorted(ALLOWED_STYLES)}.", {"field": "preferred_style"})
         home.preferred_style = data["preferred_style"]
     if "preferred_colors" in data:
@@ -102,7 +100,7 @@ def _home_dict(db, home: Home) -> dict:
 @bp.post("")
 @login_required
 def create_home():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     if "name" not in data:
         raise validation_error("name is required.", {"field": "name"})
     db = get_session()
@@ -133,7 +131,7 @@ def get_home(home_id: int):
 def update_home(home_id: int):
     db = get_session()
     home = _owned_home(db, home_id)
-    _apply_fields(home, request.get_json(silent=True) or {})
+    _apply_fields(home, json_body())
     db.commit()
     return jsonify({"home": _home_dict(db, home)})
 
@@ -156,8 +154,8 @@ def delete_home(home_id: int):
 def add_room(home_id: int):
     db = get_session()
     home = _owned_home(db, home_id)
-    session_id = (request.get_json(silent=True) or {}).get("session_id")
-    if not isinstance(session_id, int):
+    session_id = json_body().get("session_id")
+    if not isinstance(session_id, int) or isinstance(session_id, bool):
         raise validation_error("session_id is required.", {"field": "session_id"})
     room = get_owned_session(db, session_id, g.user.id)
     room.home_id = home.id

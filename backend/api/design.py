@@ -15,9 +15,9 @@ import os
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
-from backend.api.sessions import get_owned_session
+from backend.api.sessions import ensure_no_generation_running, get_owned_session
 from backend.db import get_session
-from backend.errors import not_found, validation_error
+from backend.errors import not_found, validation_error, json_body
 from backend.models.catalog import FurnitureCatalogItem
 from backend.models.layout import Layout, LayoutObject
 from backend.models.recommendation import Recommendation, RecommendationItem
@@ -251,6 +251,11 @@ def get_original_photo(session_id: int):
 # Sanity bounds — the same kind used for room dimensions (D004): catch a
 # unit mistake (e.g. meters typed where cm was expected), not a real
 # furniture-size limit.
+def _is_number(value) -> bool:
+    """A JSON number; bool is an int subclass but True is not 1 cm."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 MIN_ITEM_DIMENSION_CM = 5.0
 MAX_ITEM_DIMENSION_CM = 400.0
 
@@ -278,10 +283,10 @@ def confirm_detected_object(session_id: int, detected_object_id: int):
     if analysis.room_width_cm is None or analysis.room_length_cm is None:
         raise validation_error("This design has no known room dimensions to place an item within.")
 
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     required_fields = ("width_cm", "depth_cm", "height_cm", "x_cm", "y_cm")
     for field in required_fields:
-        if not isinstance(data.get(field), (int, float)):
+        if not _is_number(data.get(field)):
             raise validation_error(f"{field} is required and must be a number.", {"field": field})
 
     width_cm, depth_cm, height_cm = data["width_cm"], data["depth_cm"], data["height_cm"]
@@ -293,7 +298,7 @@ def confirm_detected_object(session_id: int, detected_object_id: int):
             )
 
     rotation_deg = data.get("rotation_deg", 0)
-    if rotation_deg not in (0, 90, 180, 270):
+    if not _is_number(rotation_deg) or rotation_deg not in (0, 90, 180, 270):
         raise validation_error("rotation_deg must be one of 0, 90, 180, 270.", {"field": "rotation_deg"})
 
     x_cm, y_cm = data["x_cm"], data["y_cm"]
@@ -319,6 +324,7 @@ def confirm_detected_object(session_id: int, detected_object_id: int):
 def generate_design(session_id: int):
     db = get_session()
     get_owned_session(db, session_id, g.user.id)  # raises 404 if not owned
+    ensure_no_generation_running(db, session_id)
 
     job_runner = current_app.config["VD_JOB_RUNNER"]
 
@@ -622,6 +628,8 @@ def get_design_report_pdf(session_id: int):
 
     iteration = request.args.get("iteration", type=int)
     rec = _get_recommendation(db, session_id, iteration)
+    if rec is None and iteration is not None:
+        raise not_found(f"This design has no iteration {iteration}.")
     recommendation = _recommendation_dict(rec) if rec is not None else None
 
     room = _load_room_model(db, session_id)
@@ -759,25 +767,29 @@ def update_layout_objects(session_id: int, layout_id: int):
     if layout is None or layout.recommendation.session_id != session_id:
         raise not_found("Layout not found.")
 
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     updates = body.get("objects")
-    if not updates:
-        raise validation_error("At least one object update is required.", {"field": "objects"})
+    if not updates or not isinstance(updates, list) or not all(isinstance(u, dict) for u in updates):
+        raise validation_error("objects must be a non-empty list of object updates.", {"field": "objects"})
 
     objects_by_id = {o.id: o for o in layout.objects}
     for update in updates:
-        obj = objects_by_id.get(update.get("id"))
+        obj_id = update.get("id")
+        obj = objects_by_id.get(obj_id) if _is_number(obj_id) else None
         if obj is None:
-            raise validation_error(f"Object {update.get('id')} does not belong to this layout.", {"field": "objects"})
-        if "x_cm" in update:
-            obj.x_cm = float(update["x_cm"])
-        if "y_cm" in update:
-            obj.y_cm = float(update["y_cm"])
+            raise validation_error(f"Object {obj_id} does not belong to this layout.", {"field": "objects"})
+        # Out-of-room positions are allowed (and reported via within_bounds
+        # below); non-numbers are not.
+        for field in ("x_cm", "y_cm"):
+            if field in update:
+                if not _is_number(update[field]):
+                    raise validation_error(f"{field} must be a number.", {"field": field})
+                setattr(obj, field, float(update[field]))
         if "rotation_deg" in update:
-            rotation = int(update["rotation_deg"])
-            if rotation not in VALID_ROTATIONS:
+            rotation = update["rotation_deg"]
+            if not _is_number(rotation) or rotation not in VALID_ROTATIONS:
                 raise validation_error("rotation_deg must be one of 0, 90, 180, 270.", {"field": "rotation_deg"})
-            obj.rotation_deg = rotation
+            obj.rotation_deg = int(rotation)
 
     room = _load_room_model(db, session_id)
     if room is not None:

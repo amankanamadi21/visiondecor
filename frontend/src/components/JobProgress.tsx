@@ -29,7 +29,6 @@ interface JobProgressProps {
  */
 export function JobProgress({ jobId, onDone, onError }: JobProgressProps) {
   const [job, setJob] = useState<Job | null>(null);
-  const intervalRef = useRef<number | null>(null);
   // Callers (FeedbackBox, NewDesignPage, ...) pass onDone/onError as plain
   // functions redefined on every render, not memoized with useCallback.
   // Depending on them directly would restart this effect — tearing down and
@@ -44,30 +43,29 @@ export function JobProgress({ jobId, onDone, onError }: JobProgressProps) {
 
   useEffect(() => {
     let cancelled = false;
+    let timer = 0;
 
+    // Chained timeouts, not setInterval: a poll slower than the interval
+    // would overlap the next one, so a "done" could fire onDone twice and an
+    // older response could land after a newer one.
     async function poll() {
       try {
         const res = await api.get<{ job: Job }>(`/api/jobs/${jobId}`);
         if (cancelled) return;
         setJob(res.job);
-        if (res.job.status === "done") {
-          if (intervalRef.current) window.clearInterval(intervalRef.current);
-          onDoneRef.current?.(res.job);
-        } else if (res.job.status === "failed") {
-          if (intervalRef.current) window.clearInterval(intervalRef.current);
-          onErrorRef.current?.(res.job);
-        }
+        if (res.job.status === "done") return onDoneRef.current?.(res.job);
+        if (res.job.status === "failed") return onErrorRef.current?.(res.job);
       } catch {
         // A transient network hiccup shouldn't kill the poll loop; it will
-        // simply try again on the next interval tick.
+        // simply try again on the next tick.
       }
+      if (!cancelled) timer = window.setTimeout(poll, POLL_INTERVAL_MS);
     }
 
     poll();
-    intervalRef.current = window.setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      if (intervalRef.current) window.clearInterval(intervalRef.current);
+      window.clearTimeout(timer);
     };
   }, [jobId]);
 

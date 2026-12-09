@@ -159,3 +159,15 @@ def test_message_with_no_change_answers_without_a_job(client, csrf_headers):
     assert resp.json["job_id"] is None
     assert "couldn't tell what to change" in resp.json["feedback"]["reply"]
     assert client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]["iteration"] == 1
+
+
+def test_removing_something_not_in_the_design_says_so(client, csrf_headers):
+    _register_and_login(client)
+    session_id = _setup_generated_session(client, csrf_headers)
+    rec = client.get(f"/api/sessions/{session_id}/recommendation").json["recommendation"]
+    present = {i["catalog_item"]["category"] for i in rec["items"]}
+    absent = next(c for c in ["rug", "curtain", "sofa", "shelf", "cabinet"] if c not in present)
+    resp = client.post(f"/api/sessions/{session_id}/feedback", json={"raw_text": f"remove the {absent}"}, headers=csrf_headers())
+    assert resp.status_code == 200
+    assert resp.json["job_id"] is None
+    assert resp.json["feedback"]["reply"] == f"There's no {absent} in this design, so nothing changed."

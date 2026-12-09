@@ -16,6 +16,7 @@
             ? saved
             : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
           document.documentElement.dataset.theme = theme;
+          if (theme === "dark") document.querySelector('meta[name="theme-color"]').content = "#1a1816";
         } catch (e) {
           document.documentElement.dataset.theme = "light";
         }

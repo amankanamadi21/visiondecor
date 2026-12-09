@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api/client";
 import { JobProgress } from "./JobProgress";
 import { Icon } from "./Icon";
+import { formatMoney } from "./roomTypes";
 
-import type { FeedbackEntry, RecommendationItem, StructuredDeltas } from "../api/types";
+import type { FeedbackEntry, Job, RecommendationItem, StructuredDeltas } from "../api/types";
 
 const SUGGESTIONS = [
   "Add a TV opposite the sofa",
@@ -29,7 +30,7 @@ function describeDeltas(deltas: StructuredDeltas, items: RecommendationItem[], c
 
   if (deltas.budget_delta) {
     const verb = deltas.budget_delta < 0 ? "Reducing" : "Increasing";
-    parts.push(`${verb} budget by ${currency} ${Math.abs(deltas.budget_delta).toLocaleString()}`);
+    parts.push(`${verb} budget by ${formatMoney(currency, Math.abs(deltas.budget_delta))}`);
   }
   if (deltas.style_shift) {
     parts.push(`Shifting style toward ${deltas.style_shift}`);
@@ -89,11 +90,13 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
 
   const replyText = (f: FeedbackEntry) => f.reply || `Understood: ${describeDeltas(f.structured_deltas, items, currency)}`;
 
-  async function loadHistory() {
+  async function loadHistory(isStale = () => false) {
     const res = await api.get<{ feedback: FeedbackEntry[] }>(`/api/sessions/${sessionId}/feedback`);
+    if (isStale()) return;
     setMessages([
       GREETING,
-      ...[...res.feedback].reverse().flatMap((f): ChatMessage[] => [
+      // Oldest first by id: created_at can tie within a second.
+      ...[...res.feedback].sort((a, b) => a.id - b.id).flatMap((f): ChatMessage[] => [
         { role: "user", text: f.raw_text },
         { role: "assistant", text: replyText(f) },
       ]),
@@ -101,17 +104,21 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
   }
 
   useEffect(() => {
-    loadHistory().catch(() => {});
+    let stale = false;
+    loadHistory(() => stale).catch(() => {});
+    return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const message = text.trim();
-    if (!message) return;
+    // Enter calls requestSubmit(), which ignores the disabled Send button.
+    if (!message || submitting || jobId !== null) return;
     setError(null);
     setSubmitting(true);
-    setMessages((prev) => [...prev, { role: "user", text: message }]);
+    const mine: ChatMessage = { role: "user", text: message };
+    setMessages((prev) => [...prev, mine]);
     setText("");
     try {
       const res = await api.post<{ feedback: FeedbackEntry; job_id: number | null }>(
@@ -125,9 +132,17 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not submit feedback.");
+      // Not sent: take the bubble back out and give the text back to edit.
+      setMessages((prev) => prev.filter((m) => m !== mine));
+      setText(message);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleJobError(job: Job) {
+    setJobId(null);
+    setError(job.error_message ?? "That change could not be applied. Please try again.");
   }
 
   async function handleDone() {
@@ -158,7 +173,7 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
             <span className="feedback-chat__avatar" aria-hidden="true"><Icon name="sparkle" size={14} /></span>
             <div className="feedback-chat__bubble feedback-chat__bubble--assistant feedback-chat__bubble--pending">
               <span className="loader-dots feedback-chat__typing" aria-hidden="true"><i /><i /><i /></span>
-              {jobId !== null ? <JobProgress jobId={jobId} onDone={handleDone} /> : <span className="visually-hidden">Reading your message…</span>}
+              {jobId !== null ? <JobProgress jobId={jobId} onDone={handleDone} onError={handleJobError} /> : <span className="visually-hidden">Reading your message…</span>}
             </div>
           </div>
         )}
@@ -177,7 +192,7 @@ export function FeedbackBox({ sessionId, onRefined, items, currency }: FeedbackB
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }

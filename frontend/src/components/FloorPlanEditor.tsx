@@ -137,7 +137,10 @@ export function FloorPlanEditor({ sessionId, layout, onUpdated }: Props) {
 
   return (
     <div className="floorplan-editor">
-      <p className="wizard-step__hint">Drag a recommended item to move it. Click it to rotate 90°.</p>
+      <p className="wizard-step__hint">
+        Drag a recommended item to move it. Click it to rotate 90°. With the keyboard: Tab to an item, arrow keys
+        move it 10 cm, Enter or R rotates it.
+      </p>
       {error && <div className="auth-form__error" role="alert">{error}</div>}
       <div
         className={`floorplan-editor__banner ${anyFailed ? "floorplan-editor__banner--fail" : "floorplan-editor__banner--ok"}`}
@@ -189,7 +192,14 @@ export function FloorPlanEditor({ sessionId, layout, onUpdated }: Props) {
           const [fill, stroke] = obj.is_existing
             ? EXISTING_COLOR
             : CATEGORY_COLORS[obj.category ?? ""] ?? NEW_COLOR;
-          const draggable = !obj.is_existing;
+          // Not while a save is in flight: two overlapping PUTs each write the
+          // whole row, so the slower one would undo the other.
+          const draggable = !obj.is_existing && !saving;
+          const move = (dx: number, dy: number) =>
+            persist(obj.id, {
+              x_cm: Math.min(Math.max(obj.x_cm + dx, 0), room.width_cm),
+              y_cm: Math.min(Math.max(obj.y_cm + dy, 0), room.length_cm),
+            });
           return (
             <g
               key={obj.id}
@@ -200,7 +210,18 @@ export function FloorPlanEditor({ sessionId, layout, onUpdated }: Props) {
                 dragId.current = obj.id;
               }}
               onClick={() => draggable && !didDrag.current && rotate(obj)}
-              style={{ cursor: draggable ? "grab" : "default" }}
+              tabIndex={obj.is_existing ? undefined : 0}
+              role={obj.is_existing ? undefined : "button"}
+              aria-label={obj.is_existing ? undefined : `${obj.label}, at ${Math.round(obj.x_cm)} by ${Math.round(obj.y_cm)} cm, rotated ${obj.rotation_deg}°`}
+              onKeyDown={(e) => {
+                const d = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
+                if (!d && e.key !== "Enter" && e.key !== " " && e.key.toLowerCase() !== "r") return;
+                e.preventDefault();
+                if (!draggable) return;
+                if (d) move(d[0], d[1]);
+                else rotate(obj);
+              }}
+              style={{ cursor: obj.is_existing ? "default" : saving ? "progress" : "grab" }}
             >
               <rect x={x0} y={y0} width={w} height={d} fill={fill} stroke={stroke} strokeWidth={2} rx={4} />
               <text x={ox + live.x} y={oy + live.y} textAnchor="middle" dominantBaseline="middle" fontSize={14}>

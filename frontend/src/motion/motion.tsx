@@ -6,13 +6,16 @@ export const reducedMotion = () =>
 
 /** One observer for the whole app: any element with `data-reveal` fades and
  * rises in when it scrolls into view (`--i` on it staggers siblings). A
- * MutationObserver picks up elements that mount later (tabs, async data). */
+ * MutationObserver picks up elements that mount later (tabs, async data).
+ * Marked with `data-shown`, not a class: React rewrites className on
+ * re-render (e.g. a card becoming "selected"), which hid it again. */
 export function useRevealAll() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const show = (el: Element) => el.classList.add("is-visible");
+    const show = (el: Element) => el.setAttribute("data-shown", "");
     if (reducedMotion() || !("IntersectionObserver" in window)) {
       document.querySelectorAll("[data-reveal]").forEach(show);
+      return; // motion.css's reduced-motion block shows anything mounted later
     }
     const io = new IntersectionObserver(
       (entries) => entries.forEach((e) => e.isIntersecting && (show(e.target), io.unobserve(e.target))),
@@ -20,7 +23,7 @@ export function useRevealAll() {
     );
     const seen = new WeakSet<Element>(); // per run: StrictMode's second run must observe again
     const scan = () =>
-      document.querySelectorAll("[data-reveal]:not(.is-visible)").forEach((el) => {
+      document.querySelectorAll("[data-reveal]:not([data-shown])").forEach((el) => {
         if (seen.has(el)) return;
         seen.add(el);
         io.observe(el);

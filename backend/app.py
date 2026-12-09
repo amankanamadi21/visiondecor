@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import logging
 
+import math
+
 from flask import Flask
+from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 
 from backend.config import get_config
@@ -15,13 +18,36 @@ from backend.errors import register_error_handlers
 from backend.services.job_runner import JobRunner
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):  # 1e400 parses to inf without hitting parse_constant
+        raise ValueError(f"non-finite number {text}")
+    return value
+
+
+def _reject_constant(text: str):
+    raise ValueError(f"{text} is not valid JSON")
+
+
+class _FiniteJSONProvider(DefaultJSONProvider):
+    """Python's json accepts NaN/Infinity, which then slip past every
+    `budget < 0` style check and get stored (and served back as invalid
+    JSON). Rejecting them here makes the request body malformed instead."""
+
+    def loads(self, s, **kwargs):
+        return super().loads(s, parse_constant=_reject_constant, parse_float=_finite_float, **kwargs)
+
+
 def create_app(config_override=None) -> Flask:
     logging.basicConfig(level=logging.INFO)
     app = Flask(__name__)
+    app.json = _FiniteJSONProvider(app)
 
     config = config_override or get_config()
     app.config["VD_CONFIG"] = config
     app.config["SECRET_KEY"] = config.SECRET_KEY
+    # Refuse oversized bodies before reading them into memory (413, not a 15 MB+ read).
+    app.config["MAX_CONTENT_LENGTH"] = (config.MAX_UPLOAD_SIZE_MB + 1) * 1024 * 1024
 
     if app.config.get("ENV") == "production":
         problems = config.validate_for_production()

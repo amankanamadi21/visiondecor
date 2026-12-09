@@ -218,7 +218,7 @@ input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 4px var(--vd-accen
 .stepper__item--current .stepper__label > .num { background: var(--vd-accent); border-color: var(--vd-accent); color: var(--vd-accent-contrast); transform: scale(1.08); box-shadow: var(--vd-glow); }
 .stepper__item--current .stepper__label > .num::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--vd-accent); animation: vd-pulse 1.8s var(--ease-out) infinite; }
 
-.wizard-step { padding: clamp(24px, 4vw, 48px); box-shadow: var(--vd-shadow-md); animation: vd-step-in var(--dur-3) var(--ease-out) both; }
+.wizard-step { padding: clamp(24px, 4vw, 48px); box-shadow: var(--vd-shadow-md); animation: vd-step-in var(--dur-3) var(--ease-out) backwards; }
 @keyframes vd-step-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 .wizard-step > h2 { font-size: var(--fs-xl); }
 .wizard-step h3 { font-family: var(--vd-font); font-weight: 600; font-size: var(--fs-base); margin-top: var(--s-7); }
@@ -321,7 +321,7 @@ button.style-quiz__photo.selected::after { animation: vd-check var(--dur-3) var(
 .recommendation-card__header h3 { font-family: var(--vd-display); font-weight: 400; font-size: 24px; letter-spacing: -0.015em; }
 .recommendation-card__price .num { font-family: var(--vd-display); font-size: 30px; font-weight: 400; }
 .score-bar__fill { animation: none; transform: scaleX(0); transition: transform 900ms var(--ease-out) 250ms; }
-.is-visible .score-bar__fill, .layout-score .score-bar__fill { transform: scaleX(1); }
+[data-shown] .score-bar__fill, .layout-score .score-bar__fill { transform: scaleX(1); }
 .layout-score .score-bar__fill { animation: vd-grow 900ms var(--ease-out) both; }
 .score-bar--top .score-bar__fill { background: linear-gradient(90deg, var(--vd-accent), color-mix(in srgb, var(--vd-accent) 70%, var(--vd-warm))); }
 .why-this { border-radius: var(--vd-radius-md); transition: background var(--dur-2); }
@@ -415,3 +415,6 @@ button.style-quiz__photo.selected::after { animation: vd-check var(--dur-3) var(
 .compare-column__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .compare-column__header select { min-width: 0; }
 .wizard-step .detected-objects-panel > h3, .wizard-step .style-quiz h3 { margin-top: 0; }
+
+/* Safari draws no outline on SVG <g>: show focus on the item itself. */
+.floorplan-editor__svg g:focus-visible rect { stroke: var(--vd-accent); stroke-width: 4; }

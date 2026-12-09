@@ -9,7 +9,7 @@ import re
 from flask import Blueprint, current_app, g, jsonify, request
 
 from backend.db import get_session
-from backend.errors import conflict, unauthorized, validation_error
+from backend.errors import conflict, unauthorized, validation_error, json_body
 from backend.models import User
 from backend.services.auth_service import (
     generate_csrf_token,
@@ -54,19 +54,29 @@ def _user_public_dict(user: User) -> dict:
     return {"id": user.id, "email": user.email, "name": user.name}
 
 
+def _str_field(data: dict, field: str) -> str:
+    """A string field, or "" when missing/not a string (a number or list
+    there would otherwise crash .strip()/len())."""
+    value = data.get(field)
+    return value if isinstance(value, str) else ""
+
+
 @bp.post("/register")
 def register():
-    data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
-    name = (data.get("name") or "").strip()
+    data = json_body()
+    email = _str_field(data, "email").strip().lower()
+    password = _str_field(data, "password")
+    name = _str_field(data, "name").strip()
 
-    if not EMAIL_RE.match(email):
+    # Lengths match the User columns (String(255)/String(120)).
+    if not EMAIL_RE.match(email) or len(email) > 255:
         raise validation_error("Please provide a valid email address.", {"field": "email"})
-    if len(password) < 8:
+    if len(password) < 8 or not password.strip():
         raise validation_error("Password must be at least 8 characters.", {"field": "password"})
-    if not name:
-        raise validation_error("Please provide your name.", {"field": "name"})
+    if len(password) > 256:
+        raise validation_error("Password must be at most 256 characters.", {"field": "password"})
+    if not name or len(name) > 120:
+        raise validation_error("Please provide your name (at most 120 characters).", {"field": "name"})
 
     db = get_session()
     if db.query(User).filter_by(email=email).first() is not None:
@@ -82,9 +92,9 @@ def register():
 
 @bp.post("/login")
 def login():
-    data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
+    data = json_body()
+    email = _str_field(data, "email").strip().lower()
+    password = _str_field(data, "password")
 
     db = get_session()
     user = db.query(User).filter_by(email=email).first()

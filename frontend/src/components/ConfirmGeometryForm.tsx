@@ -48,14 +48,19 @@ export function ConfirmGeometryForm({
     setPosition({ x: Math.round(x), y: Math.round(y) });
   }
 
+  const clampedX = position ? Math.min(Math.max(position.x, footprintW / 2), roomWidthCm - footprintW / 2) : null;
+  const clampedY = position ? Math.min(Math.max(position.y, footprintD / 2), roomLengthCm - footprintD / 2) : null;
+  const dimsValid = [widthCm, depthCm, heightCm].every((v) => v >= 5 && v <= 400);
+
   async function handleConfirm() {
-    if (!position) return;
+    if (clampedX === null || clampedY === null || !dimsValid) return;
     setSubmitting(true);
     setError(null);
     try {
       await api.patch(`/api/sessions/${sessionId}/detected-objects/${item.id}/geometry`, {
         width_cm: widthCm, depth_cm: depthCm, height_cm: heightCm,
-        x_cm: position.x, y_cm: position.y, rotation_deg: rotationDeg,
+        // The clamped spot, i.e. where the preview draws it, not the raw click.
+        x_cm: Math.round(clampedX), y_cm: Math.round(clampedY), rotation_deg: rotationDeg,
       });
       onConfirmed();
     } catch (err) {
@@ -65,15 +70,13 @@ export function ConfirmGeometryForm({
     }
   }
 
-  const clampedX = position ? Math.min(Math.max(position.x, footprintW / 2), roomWidthCm - footprintW / 2) : null;
-  const clampedY = position ? Math.min(Math.max(position.y, footprintD / 2), roomLengthCm - footprintD / 2) : null;
-
   return (
     <div className="confirm-geometry-form">
       <p className="wizard-step__hint">
         Enter {item.label}'s real width/depth/height, then click where it sits in the room below.
       </p>
-      {error && <div className="auth-form__error">{error}</div>}
+      {error && <div className="auth-form__error" role="alert">{error}</div>}
+      {!dimsValid && <p className="field__hint">Each size must be between 5 and 400 cm.</p>}
       <div className="confirm-geometry-form__dimensions">
         <label>
           Width (cm)
@@ -116,7 +119,7 @@ export function ConfirmGeometryForm({
         <button type="button" onClick={onCancel} disabled={submitting}>
           Cancel
         </button>
-        <button type="button" onClick={handleConfirm} disabled={!position || submitting}>
+        <button type="button" onClick={handleConfirm} disabled={!position || !dimsValid || submitting}>
           {submitting ? "Saving…" : "Confirm placement"}
         </button>
       </div>

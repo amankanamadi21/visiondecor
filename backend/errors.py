@@ -15,7 +15,8 @@ from __future__ import annotations
 import logging
 import traceback
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 logger = logging.getLogger("visiondecor")
 
@@ -75,6 +76,20 @@ def service_unavailable(message: str, details: dict | None = None) -> ApiError:
     return ApiError("service_unavailable", message, status_code=503, details=details)
 
 
+def json_body() -> dict:
+    """The request's JSON object body, {} when there is none. A body that is
+    malformed JSON (NaN/Infinity included, see app._FiniteJSONProvider) or
+    not an object is a 400, never an AttributeError deep in a route."""
+    data = request.get_json(silent=True)
+    if data is None:
+        if request.is_json and request.get_data():
+            raise validation_error("Request body is not valid JSON.")
+        return {}
+    if not isinstance(data, dict):
+        raise validation_error("Request body must be a JSON object.")
+    return data
+
+
 def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(ApiError)
     def _handle_api_error(err: ApiError):
@@ -85,6 +100,12 @@ def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(404)
     def _handle_404(err):  # noqa: ANN001
         return jsonify(not_found().to_dict()), 404
+
+    @app.errorhandler(HTTPException)
+    def _handle_http(err: HTTPException):
+        # 405, 413 etc. — otherwise the catch-all below turns them into a 500.
+        code = "payload_too_large" if err.code == 413 else (err.name or "error").lower().replace(" ", "_")
+        return jsonify(ApiError(code, err.description or err.name).to_dict()), err.code
 
     @app.errorhandler(Exception)
     def _handle_unexpected(err: Exception):

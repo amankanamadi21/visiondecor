@@ -22,16 +22,24 @@ export function BudgetPicker({
   const [homeShare, setHomeShare] = useState<number | null>(null);
   const [choice, setChoice] = useState<Choice>("recommended");
 
+  // `stale` drops a response that lands after a newer request (quick style
+  // switches), so the cards always show the last style picked.
   useEffect(() => {
+    let stale = false;
     const q = style ? `?style=${encodeURIComponent(style)}` : "";
-    api.get<BudgetSuggestions>(`/api/sessions/${sessionId}/budget-suggestions${q}`).then(setSuggestions).catch(() => setSuggestions(null));
+    api.get<BudgetSuggestions>(`/api/sessions/${sessionId}/budget-suggestions${q}`)
+      .then((s) => !stale && setSuggestions(s))
+      .catch(() => !stale && setSuggestions(null));
+    return () => { stale = true; };
   }, [sessionId, style]);
 
   useEffect(() => {
     if (!homeId) return;
+    let stale = false;
     api.get<{ home: Home }>(`/api/homes/${homeId}`)
-      .then(({ home }) => setHomeShare(home.rooms.find((r) => r.id === sessionId)?.suggested_budget ?? null))
+      .then(({ home }) => !stale && setHomeShare(home.rooms.find((r) => r.id === sessionId)?.suggested_budget ?? null))
       .catch(() => {});
+    return () => { stale = true; };
   }, [homeId, sessionId]);
 
   // Keep the budget in step with the chosen card when its total changes
@@ -44,7 +52,7 @@ export function BudgetPicker({
 
   const input = (
     <span className="input-prefix">
-      <span aria-hidden="true">₹</span>
+      <span aria-hidden="true">{currency === "INR" ? "₹" : currency}</span>
       <input
         type="number" inputMode="numeric" min={0} value={value} onChange={(e) => onChange(e.target.value)}
         placeholder="60000" required aria-label="Total budget" autoFocus={choice === "custom"}
@@ -57,7 +65,7 @@ export function BudgetPicker({
       <div className="budget-picker">
         <p className="budget-picker__title">Total budget</p>
         {input}
-        <p className="field__hint">In rupees. A category can go over its share when nothing cheaper fits; we'll show by how much.</p>
+        <p className="field__hint">In {currency === "INR" ? "rupees" : currency}. A category can go over its share when nothing cheaper fits; we'll show by how much.</p>
       </div>
     );
   }

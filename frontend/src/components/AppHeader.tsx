@@ -2,6 +2,7 @@ import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Icon } from "./Icon";
+import { useToast } from "./Toast";
 
 type Theme = "light" | "dark";
 
@@ -16,6 +17,7 @@ export function ThemeToggle() {
     const next: Theme = theme === "dark" ? "light" : "dark";
     const apply = () => {
       document.documentElement.dataset.theme = next;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next === "dark" ? "#1a1816" : "#f6f2ec");
       setTheme(next);
     };
     try {
@@ -62,6 +64,7 @@ export function BrandLink({ to }: { to: string }) {
 export function AppHeader() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  const toast = useToast();
   if (!user) return null;
 
   return (
@@ -78,7 +81,7 @@ export function AppHeader() {
       <div className="app-header__user">
         <span className="app-header__name">{user.name}</span>
         <ThemeToggle />
-        <button type="button" className="icon-button" onClick={() => logout()} aria-label="Log out" title="Log out">
+        <button type="button" className="icon-button" onClick={() => logout().catch(() => toast("Could not log out. Check your connection and try again.", "error"))} aria-label="Log out" title="Log out">
           <Icon name="logout" />
         </button>
       </div>

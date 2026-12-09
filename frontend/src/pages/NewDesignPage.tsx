@@ -147,9 +147,11 @@ export function NewDesignPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await api.post<{ session: DesignSession }>("/api/sessions", { room_type: roomType });
-      if (home) await api.post(`/api/homes/${home.id}/rooms`, { session_id: res.session.id });
-      setSession(res.session);
+      // Reuse a session created on an earlier try whose home attach failed,
+      // instead of creating a second, orphaned one.
+      const created = session ?? (await api.post<{ session: DesignSession }>("/api/sessions", { room_type: roomType })).session;
+      setSession(created);
+      if (home) await api.post(`/api/homes/${home.id}/rooms`, { session_id: created.id });
       setStep("image_source");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the design session.");
@@ -178,9 +180,9 @@ export function NewDesignPage() {
     return jobIds;
   }
 
-  async function uploadImage(fileToUpload: File, dimensions?: { width: string; length: string }, extras: File[] = []) {
+  async function uploadImage(fileToUpload: File, scanSrc: string | null, dimensions?: { width: string; length: string }, extras: File[] = []) {
     if (!session) return;
-    setScanPhoto(URL.createObjectURL(fileToUpload));
+    setScanPhoto(scanSrc);
     setError(null);
     setSubmitting(true);
     try {
@@ -212,6 +214,7 @@ export function NewDesignPage() {
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    setError(null);
     setSelectedFile(e.target.files?.[0] ?? null);
   }
 
@@ -221,14 +224,28 @@ export function NewDesignPage() {
 
   function handleUploadClick() {
     if (!selectedFile) return;
-    uploadImage(selectedFile, { width: roomWidthCm, length: roomLengthCm }, extraFiles);
+    // Inputs aren't in a <form>, so min/max aren't enforced by the browser.
+    const dims = [roomWidthCm, roomLengthCm].filter(Boolean).map(Number);
+    if (dims.length === 1 || dims.some((d) => !(d >= 50 && d <= 3000))) {
+      setError("Enter both room width and length, each between 50 and 3000 cm, or leave both empty.");
+      return;
+    }
+    uploadImage(selectedFile, previewUrl, { width: roomWidthCm, length: roomLengthCm }, extraFiles);
   }
 
   async function handleUseSample(sampleFile: string) {
-    const res = await fetch(`/samples/${sampleFile}.jpg`);
-    const blob = await res.blob();
-    const sampleAsFile = new File([blob], `${sampleFile}.jpg`, { type: "image/jpeg" });
-    uploadImage(sampleAsFile); // dimensions never sent for samples — the fixture's own always win
+    const src = `/samples/${sampleFile}.jpg`;
+    setError(null);
+    setSubmitting(true); // disables every sample card during the fetch, not only the upload
+    try {
+      const res = await fetch(src);
+      if (!res.ok) throw new Error(String(res.status));
+      const sampleAsFile = new File([await res.blob()], `${sampleFile}.jpg`, { type: "image/jpeg" });
+      await uploadImage(sampleAsFile, src); // dimensions never sent for samples — the fixture's own always win
+    } catch {
+      setError("Could not load that sample room. Please try again.");
+      setSubmitting(false);
+    }
   }
 
   /** The style/detection job (style_job_id) runs independently of the
@@ -271,7 +288,7 @@ export function NewDesignPage() {
 
   async function handlePreprocessDone(_job: Job) {
     for (const id of [styleJobId, ...extraStyleJobIds]) {
-      if (id !== null) await waitForJobDone(id);
+      if (id !== null) await waitForJobDone(id).catch(() => {}); // the /style fetch below copes either way
     }
     let fetchedStyle: StyleResult | null = null;
     if (session) {
@@ -300,8 +317,14 @@ export function NewDesignPage() {
     });
   }
 
+  function handlePreprocessError(job: Job) {
+    setError(job.error_message ?? "Could not read that photo. Please try another one.");
+    setStep("image_source");
+  }
+
   async function handleRoomChoicesSubmit() {
-    if (!session || !styleResult) return;
+    if (!session || !styleResult || submitting) return;
+    setSubmitting(true);
     const categories = Object.keys(eligibleCategories(styleResult));
     const replace_categories = categories.filter((c) => replaceCategories.has(c));
     const keep_categories = categories.filter((c) => !replaceCategories.has(c));
@@ -311,12 +334,17 @@ export function NewDesignPage() {
       // Non-fatal — worst case, generation falls back to its automatic
       // style-mismatch heuristic instead of the user's explicit choice.
     }
+    setSubmitting(false);
     setStep("preferences");
   }
 
   async function handleGenerate(e: FormEvent) {
     e.preventDefault();
     if (!session || !preferredStyle || !budget) return;
+    if (!(Number(budget) > 0)) {
+      setError("Enter a budget above zero.");
+      return;
+    }
     setError(null);
     setSubmitting(true);
     try {
@@ -344,6 +372,7 @@ export function NewDesignPage() {
 
   function handleGenerateError(job: Job) {
     setError(job.error_message ?? "Something went wrong while generating your design.");
+    setSubmitting(false);
     setStep("preferences");
   }
 
@@ -490,7 +519,11 @@ export function NewDesignPage() {
               e.preventDefault();
               setDragOver(false);
               const f = e.dataTransfer.files?.[0];
-              if (f && /^image\/(jpeg|png|webp)$/.test(f.type)) setSelectedFile(f);
+              if (!f) return;
+              if (/^image\/(jpeg|png|webp)$/.test(f.type)) {
+                setError(null);
+                setSelectedFile(f);
+              } else setError("That file isn't a JPEG, PNG or WebP photo.");
             }}
           >
             {previewUrl ? (
@@ -553,7 +586,7 @@ export function NewDesignPage() {
               <span className="scan-corner scan-corner--bl" /><span className="scan-corner scan-corner--br" />
             </div>
           )}
-          <JobProgress jobId={jobId} onDone={handlePreprocessDone} />
+          <JobProgress jobId={jobId} onDone={handlePreprocessDone} onError={handlePreprocessError} />
         </div>
       )}
 
@@ -603,7 +636,7 @@ export function NewDesignPage() {
             </label>
           )}
           <div className="wizard-step__actions">
-            <button type="button" onClick={handleRoomChoicesSubmit}>
+            <button type="button" onClick={handleRoomChoicesSubmit} disabled={submitting}>
               Continue
               <Icon name="arrow-right" size={16} />
             </button>

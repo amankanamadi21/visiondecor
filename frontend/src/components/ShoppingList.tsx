@@ -153,11 +153,14 @@ export function BudgetVariants({ sessionId, currency, onApplied }: { sessionId: 
 
   async function apply(variant: BudgetVariant) {
     setError(null);
+    setLoading(true); // disables "Use this budget" until the job starts: no double regenerate
     try {
       await api.patch(`/api/sessions/${sessionId}`, { budget: variant.budget });
       setJobId((await api.post<{ job_id: number }>(`/api/sessions/${sessionId}/generate`)).job_id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not apply that budget.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -227,7 +230,7 @@ export function BudgetVariants({ sessionId, currency, onApplied }: { sessionId: 
                 <p className="budget-variant__same">Same picks as your budget: the catalogue has few options in these categories.</p>
               )}
               {v.name !== "current" && (
-                <button type="button" className="button-secondary" onClick={() => apply(v)}>
+                <button type="button" className="button-secondary" onClick={() => apply(v)} disabled={loading}>
                   Use this budget
                 </button>
               )}

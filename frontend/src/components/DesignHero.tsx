@@ -61,14 +61,21 @@ export function DesignHero({ layout, recommendation, currency, originalSrc, vizS
     prevViz.current = vizSrc;
     if (!before || !vizSrc || before === vizSrc || reducedMotion()) return;
     let cancelled = false;
+    let timer = 0;
     changedRegion(before, vizSrc)
       .then((box) => {
         if (cancelled || !box) return;
         setChanged(box);
-        setTimeout(() => !cancelled && setChanged(null), 2600);
+        timer = window.setTimeout(() => setChanged(null), 2600);
       })
       .catch(() => {});
-    return () => { cancelled = true; };
+    // Clear on the next image too: otherwise an outline still showing when a
+    // newer render arrives (whose own diff finds nothing) stays forever.
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      setChanged(null);
+    };
   }, [vizSrc]);
 
   const viz = layout?.visualization;

@@ -19,6 +19,12 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Callers pass a new onCancel each render; depending on it re-ran the
+  // effect on any parent re-render, yanking focus back to Cancel.
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -27,7 +33,7 @@ export function ConfirmDialog({
     const opener = document.activeElement as HTMLElement | null;
     cancelRef.current?.focus();
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onCancel();
+      if (e.key === "Escape") onCancelRef.current();
       if (e.key === "Tab" && dialogRef.current) {
         const focusable = dialogRef.current.querySelectorAll<HTMLElement>("button");
         const first = focusable[0];
@@ -46,7 +52,7 @@ export function ConfirmDialog({
       window.removeEventListener("keydown", handleKey);
       opener?.focus?.();
     };
-  }, [open, onCancel]);
+  }, [open]);
 
   if (!open) return null;
 

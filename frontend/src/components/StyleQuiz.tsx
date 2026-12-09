@@ -60,7 +60,8 @@ export function StyleQuiz({ onSuggest }: { onSuggest: (style: Style) => void }) 
         ))}
       </div>
       {profile.length > 0 && (
-        <div className="style-quiz__profile" aria-live="polite">
+        // data-reveal: a .score-bar__fill stays at scaleX(0) until an ancestor is [data-shown].
+        <div className="style-quiz__profile" aria-live="polite" data-reveal>
           <p>
             Your mix from <span className="num">{picked.length}</span> {picked.length === 1 ? "room" : "rooms"}:
           </p>

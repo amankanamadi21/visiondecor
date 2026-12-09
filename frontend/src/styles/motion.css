@@ -30,12 +30,12 @@
 
 /* ---------- page transition ---------- */
 
-.page-transition > :not(.app-header) { animation: vd-rise var(--dur-3) var(--ease-out) both; }
+.page-transition > :not(.app-header) { animation: vd-rise var(--dur-3) var(--ease-out) backwards; } /* not "both": a kept identity transform traps position:fixed dialogs */
 
 /* ---------- scroll reveal ---------- */
 
 [data-reveal] { opacity: 0; transform: translateY(18px); transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out); transition-delay: calc(var(--i, 0) * 70ms); }
-[data-reveal].is-visible { opacity: 1; transform: none; }
+[data-reveal][data-shown] { opacity: 1; transform: none; }
 
 /* ---------- micro-interactions ---------- */
 
@@ -86,6 +86,7 @@ input, select, textarea { transition: border-color var(--dur-1) var(--ease-out),
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important; }
   [data-reveal] { opacity: 1; transform: none; }
+  .score-bar__fill { transform: none; }
   .fp-walls { stroke-dashoffset: 0; }
   .ambient span, .compare-slider__knob, .scan-line { animation: none !important; }
   ::view-transition-new(root) { animation: none; }

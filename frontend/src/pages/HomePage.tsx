@@ -37,17 +37,19 @@ export function HomePage() {
         ready.map((r) => api.get<{ recommendation: Recommendation }>(`/api/sessions/${r.id}/recommendation`).catch(() => null))
       );
       setLists(Object.fromEntries(ready.flatMap((r, i) => (recs[i] ? [[r.id, recs[i]!.recommendation]] : []))));
-      setDesigns((await api.get<{ sessions: DesignSession[] }>("/api/sessions")).sessions);
     } catch {
       setNotFound(true);
+      return;
     }
+    // Only feeds "Add an existing design": its failure isn't a missing home.
+    api.get<{ sessions: DesignSession[] }>("/api/sessions").then((r) => setDesigns(r.sessions)).catch(() => {});
   }, [homeId]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  async function act(path: string, body: unknown, done: string, method: "post" | "patch" | "delete" = "post") {
+  async function act(path: string, body: unknown, done: string, method: "post" | "patch" | "delete" = "post"): Promise<boolean> {
     setError(null);
     setNotice(null);
     try {
@@ -55,20 +57,26 @@ export function HomePage() {
       setHome(res.home);
       const skipped = (res as { skipped_room_ids?: number[] }).skipped_room_ids?.length;
       setNotice(skipped ? `${done} ${skipped} room${skipped === 1 ? " has" : "s have"} no dimensions yet, so kept their own budget.` : done);
+      return true;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't work. Please try again.");
+      return false;
     }
   }
 
   async function save(fields: HomeFields) {
-    await act(`/api/homes/${homeId}`, fields, "Home saved.", "patch");
-    setEditing(false);
+    // Keep the form (and the typed edits) open when the save failed.
+    if (await act(`/api/homes/${homeId}`, fields, "Home saved.", "patch")) setEditing(false);
   }
 
   async function deleteHome() {
     setConfirmDelete(false);
-    await api.delete(`/api/homes/${homeId}`);
-    navigate("/dashboard");
+    try {
+      await api.delete(`/api/homes/${homeId}`);
+      navigate("/dashboard");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not delete this home.");
+    }
   }
 
   async function regenerate(room: HomeRoom) {

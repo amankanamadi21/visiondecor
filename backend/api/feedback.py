@@ -17,13 +17,13 @@ import os
 
 from flask import Blueprint, current_app, g, jsonify, request
 
-from backend.api.sessions import get_owned_session
+from backend.api.sessions import ensure_no_generation_running, get_owned_session
 from backend.db import get_session
-from backend.errors import validation_error
+from backend.errors import validation_error, json_body
 from backend.models.feedback import Feedback
 from backend.models.recommendation import Recommendation
 from backend.models.session import JobStage
-from backend.services.feedback_service import has_changes, parse_feedback
+from backend.services.feedback_service import _REMOVE_PHRASE, has_changes, parse_feedback
 from backend.utils.auth_decorators import login_required
 
 bp = Blueprint("feedback", __name__, url_prefix="/api/sessions")
@@ -48,12 +48,13 @@ def submit_feedback(session_id: int):
     db = get_session()
     design_session = get_owned_session(db, session_id, g.user.id)
 
-    data = request.get_json(silent=True) or {}
-    raw_text = (data.get("raw_text") or "").strip()
+    data = json_body()
+    raw_text = data.get("raw_text")
+    raw_text = raw_text.strip() if isinstance(raw_text, str) else ""
     rating = data.get("rating")
     if not raw_text:
         raise validation_error("Please provide feedback text.", {"field": "raw_text"})
-    if rating is not None and (not isinstance(rating, int) or not (1 <= rating <= 5)):
+    if rating is not None and (not isinstance(rating, int) or isinstance(rating, bool) or not (1 <= rating <= 5)):
         raise validation_error("rating must be an integer from 1 to 5.", {"field": "rating"})
 
     latest_rec = (
@@ -93,15 +94,20 @@ def submit_feedback(session_id: int):
     if not has_changes(deltas):
         names = {i["catalog_item"]["id"]: i["catalog_item"]["name"] for i in current_items}
         kept = [names[k] for k in deltas.get("keep_item_ids") or [] if k in names]
+        # "remove the rug" when the design has no rug: say so, not "couldn't tell".
+        absent = [m.group(1).strip() for m in _REMOVE_PHRASE.finditer(raw_text.lower())]
         feedback.reply = (
             f"Sure, the {', '.join(kept)} stays. Nothing else changed."
             if kept else
+            f"There's no {absent[0]} in this design, so nothing changed."
+            if absent else
             "I couldn't tell what to change. Try something like \"add a TV\", \"remove the lamp\", "
             "\"make it cheaper\" or \"paint the walls sage green\"."
         )
         db.commit()
         return jsonify({"feedback": _feedback_dict(feedback), "job_id": None}), 200
 
+    ensure_no_generation_running(db, session_id)  # before commit: nothing is saved on a 409
     db.commit()
     job_runner = current_app.config["VD_JOB_RUNNER"]
     feedback_id = feedback.id

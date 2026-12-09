@@ -10,12 +10,14 @@ never be able to fetch the first user's session by guessing its id.
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, request
 
 from backend.db import get_session
-from backend.errors import not_found, validation_error
+from backend.errors import conflict, not_found, validation_error, json_body
 from backend.models import DesignSession
+from backend.models.session import Job, JobStage, JobStatus
 from backend.utils.auth_decorators import login_required
 
 bp = Blueprint("sessions", __name__, url_prefix="/api/sessions")
@@ -60,6 +62,20 @@ def _validate_category_list(value, field: str) -> list[str]:
     return value
 
 
+MAX_BUDGET = 10**10  # budget columns are Numeric(12, 2)
+
+
+def validate_budget(budget):
+    """None, or a non-negative number the budget columns can store. bool is
+    an int subclass, so it's excluded explicitly; NaN/Infinity never reach
+    here (rejected at JSON parse, see backend/app.py)."""
+    if budget is not None and (
+        not isinstance(budget, (int, float)) or isinstance(budget, bool) or not 0 <= budget < MAX_BUDGET
+    ):
+        raise validation_error("budget must be a non-negative number below 10,000,000,000.", {"field": "budget"})
+    return budget
+
+
 def get_owned_session(db, session_id: int, user_id: int) -> DesignSession:
     """Fetch a DesignSession, raising 404 (not 403) if it doesn't belong to
     this user — this avoids confirming to an attacker that the id exists."""
@@ -69,19 +85,38 @@ def get_owned_session(db, session_id: int, user_id: int) -> DesignSession:
     return design_session
 
 
+def ensure_no_generation_running(db, session_id: int) -> None:
+    """Two generate jobs at once both read the same iteration count and save
+    duplicate iteration numbers, so a second one is refused while one runs."""
+    # ponytail: jobs older than 10 min are ignored so one orphaned by a server
+    # restart (left RUNNING forever) can't lock the design; a DB unique
+    # constraint on (session_id, iteration) would also close the check-then-submit race.
+    busy = db.query(Job).filter(
+        Job.session_id == session_id,
+        Job.stage == JobStage.GENERATE_DESIGN,
+        Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+        Job.created_at > datetime.now(timezone.utc) - timedelta(minutes=10),
+    ).first()
+    if busy is not None:
+        raise conflict("This design is already being generated. Please wait for it to finish.", {"job_id": busy.id})
+
+
 @bp.post("")
 @login_required
 def create_session():
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     room_type = data.get("room_type")
-    if room_type is not None and room_type not in ALLOWED_ROOM_TYPES:
+    if room_type is not None and (not isinstance(room_type, str) or room_type not in ALLOWED_ROOM_TYPES):
         raise validation_error(
             f"room_type must be one of {sorted(ALLOWED_ROOM_TYPES)}.", {"field": "room_type"}
         )
+    title = data.get("title")
+    if title is not None and (not isinstance(title, str) or len(title) > 200):
+        raise validation_error("title must be text of at most 200 characters.", {"field": "title"})
 
     db = get_session()
     design_session = DesignSession(
-        user_id=g.user.id, room_type=room_type, title=data.get("title")
+        user_id=g.user.id, room_type=room_type, title=title
     )
     db.add(design_session)
     db.commit()
@@ -117,11 +152,11 @@ def update_session_preferences(session_id: int):
     UserPreference, which only stores remembered defaults across designs."""
     db = get_session()
     design_session = get_owned_session(db, session_id, g.user.id)
-    data = request.get_json(silent=True) or {}
+    data = json_body()
 
     if "preferred_style" in data:
         style = data["preferred_style"]
-        if style is not None and style not in ALLOWED_STYLES:
+        if style is not None and (not isinstance(style, str) or style not in ALLOWED_STYLES):
             raise validation_error(f"preferred_style must be one of {sorted(ALLOWED_STYLES)}.", {"field": "preferred_style"})
         design_session.preferred_style = style
 
@@ -132,14 +167,11 @@ def update_session_preferences(session_id: int):
         design_session.preferred_colors = colors
 
     if "budget" in data:
-        budget = data["budget"]
-        if budget is not None and (not isinstance(budget, (int, float)) or budget < 0):
-            raise validation_error("budget must be a non-negative number.", {"field": "budget"})
-        design_session.budget = budget
+        design_session.budget = validate_budget(data["budget"])
 
     if "currency" in data:
         currency = data["currency"]
-        if not isinstance(currency, str) or len(currency) != 3:
+        if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
             raise validation_error("currency must be a 3-letter code.", {"field": "currency"})
         design_session.currency = currency.upper()
 

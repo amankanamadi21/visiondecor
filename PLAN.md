@@ -2669,6 +2669,51 @@ outside that area is exact. If the item cannot be located in the photo, the mask
   tool, which includes a broken link. It also should not ship publicly. Pending the user's OK to delete it.
   Build verified with publicDir disabled.
 
+## Full-app bug sweep — 2026-12-09
+The user reported that clicking a budget card made the cards disappear, and asked for every bug and edge case
+to be found and fixed. The work was split three ways: a browser test (27 steps, no-key stack), a backend API
+probe, and a frontend code review.
+
+**Root causes worth remembering.**
+- The reveal animation marked elements with a CSS class. React rewrites `className` on re-render, so a card
+  that became "selected" lost the class and went invisible again. The marker is now a `data-shown`
+  attribute, which React never touches.
+- `animation-fill-mode: both` kept an identity `transform` on each page after its entrance animation. That
+  makes the page the containing block for `position: fixed`, so dialog backdrops covered only the page
+  column. Page-level animations now use `backwards`.
+- There was no catch-all route, so any unknown URL showed a blank page. It now redirects to `/`.
+
+**Backend.**
+- Non-object or malformed JSON, NaN or Infinity, wrong types, and over-long strings gave 500s or were stored.
+  They now return 400s through `json_body()` and a finite-only JSON provider.
+- HTTP errors (405, 413) are now returned as themselves instead of becoming a 500.
+- Two `generate` calls at once used to save duplicate iterations. The second now gets a 409.
+- A report for a missing iteration now gives a 404.
+- No IDOR was found.
+- Chat: "remove the rug" when the design has no rug now replies "There's no rug in this design", instead of
+  "I couldn't tell what to change".
+- Regression tests are in `tests/test_api_input_validation.py` and `tests/test_feedback_api.py`.
+
+**Frontend.** 28 fixes:
+- stuck spinners when a job fails (`onError` added everywhere);
+- overlapping polls;
+- stale responses winning races (BudgetPicker, Compare, chat history);
+- double submits;
+- dimension and budget validation (both dimensions or neither, 50–3000 cm; budget above 0);
+- keyboard support for the floor-plan editor and CompareSlider;
+- the dialog's focus jumping back to Cancel;
+- print showing blank unrevealed sections;
+- the browser theme colour following dark mode.
+
+**Left open.**
+- Hugging Face retired the endpoint the HF provider calls (HTTP 400 "Direct requests to /nscale are no
+  longer supported"). The provider is a fallback and the floor plan still renders, but it needs a rewrite to
+  the new API.
+- `config.py` loads `.env`, so a plain `pytest` run enables the live-provider tests. Run with the provider
+  keys blanked to stay offline.
+- The generate guard still has a very narrow check-then-act window. Closing it fully needs a unique
+  `(session_id, iteration)` constraint, which is a migration.
+
 ## Verification approach (applies from Phase 3 onward)
 Each module ships with: a runnable CLI entry point taking a real image/JSON and printing structured output,
 a pytest suite, and a documented "how to verify" recipe. No module is called complete until its output has

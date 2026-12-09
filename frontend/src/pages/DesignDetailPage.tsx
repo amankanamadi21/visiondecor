@@ -52,6 +52,7 @@ export function DesignDetailPage() {
   const [regeneratingJobId, setRegeneratingJobId] = useState<number | null>(null);
   const [retryingVisualizationJobId, setRetryingVisualizationJobId] = useState<number | null>(null);
   const [retryVisualizationError, setRetryVisualizationError] = useState<string | null>(null);
+  const [startingRetry, setStartingRetry] = useState(false);
   const [editingLayout, setEditingLayout] = useState(false);
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -64,27 +65,34 @@ export function DesignDetailPage() {
   }
 
   const load = useCallback(async () => {
+    let sessionRes: { session: DesignSession };
     try {
-      const sessionRes = await api.get<{ session: DesignSession }>(`/api/sessions/${sessionId}`);
-      setSession(sessionRes.session);
-
-      if (sessionRes.session.status === "ready") {
+      sessionRes = await api.get<{ session: DesignSession }>(`/api/sessions/${sessionId}`);
+    } catch {
+      setNotFound(true);
+      return;
+    }
+    setSession(sessionRes.session);
+    // The design exists: a failure from here on is a load error, not "not found"
+    // (which would wipe the whole page after, say, a refine's reload).
+    if (sessionRes.session.status === "ready") {
+      try {
         const [recRes, layoutRes] = await Promise.all([
           api.get<{ recommendation: Recommendation }>(`/api/sessions/${sessionId}/recommendation`),
           api.get<{ layout: Layout }>(`/api/sessions/${sessionId}/layout`),
         ]);
         setRecommendation(recRes.recommendation);
         setLayout(layoutRes.layout);
-      }
-      try {
-        setStyleResult(await api.get<StyleResult>(`/api/sessions/${sessionId}/style`));
       } catch {
-        // No style/detection result yet (e.g. an older session) — not fatal.
+        toast("Could not load this design's results. Refresh to try again.", "error");
       }
-    } catch {
-      setNotFound(true);
     }
-  }, [sessionId]);
+    try {
+      setStyleResult(await api.get<StyleResult>(`/api/sessions/${sessionId}/style`));
+    } catch {
+      // No style/detection result yet (e.g. an older session) — not fatal.
+    }
+  }, [sessionId, toast]);
 
   useEffect(() => {
     load();
@@ -95,8 +103,17 @@ export function DesignDetailPage() {
    * regenerated the same way a feedback-driven refinement is, just without
    * needing the user to type anything. */
   async function handleGeometryConfirmed() {
-    const res = await api.post<{ job_id: number }>(`/api/sessions/${sessionId}/generate`);
-    setRegeneratingJobId(res.job_id);
+    try {
+      const res = await api.post<{ job_id: number }>(`/api/sessions/${sessionId}/generate`);
+      setRegeneratingJobId(res.job_id);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Saved, but the design could not be regenerated.", "error");
+    }
+  }
+
+  function handleRegenerateError(job: Job) {
+    setRegeneratingJobId(null);
+    toast(job.error_message ?? "Regenerating the design failed.", "error");
   }
 
   function handleRegenerateDone(_job: Job) {
@@ -110,11 +127,14 @@ export function DesignDetailPage() {
    * touches recommendations or layout. */
   async function handleRetryVisualization() {
     setRetryVisualizationError(null);
+    setStartingRetry(true);
     try {
       const res = await api.post<{ job_id: number }>(`/api/sessions/${sessionId}/visualization/regenerate`);
       setRetryingVisualizationJobId(res.job_id);
     } catch (err) {
       setRetryVisualizationError(err instanceof ApiError ? err.message : "Could not start a new render attempt.");
+    } finally {
+      setStartingRetry(false);
     }
   }
 
@@ -290,7 +310,7 @@ export function DesignDetailPage() {
       {regeneratingJobId !== null && (
         <div className="surface" style={{ padding: 24, margin: "16px 0" }}>
           <p>Regenerating this design around the confirmed item…</p>
-          <JobProgress jobId={regeneratingJobId} onDone={handleRegenerateDone} />
+          <JobProgress jobId={regeneratingJobId} onDone={handleRegenerateDone} onError={handleRegenerateError} />
         </div>
       )}
 
@@ -458,7 +478,7 @@ export function DesignDetailPage() {
                           />
                         </div>
                       ) : (
-                        <button type="button" className="button-secondary" onClick={handleRetryVisualization}>
+                        <button type="button" className="button-secondary" onClick={handleRetryVisualization} disabled={startingRetry}>
                           <Icon name={layout.visualization ? "refresh" : "image"} size={16} />
                           {layout.visualization ? "Try another image" : "Create image"}
                         </button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, API_BASE } from "../api/client";
 import { CompareSlider } from "../components/CompareSlider";
@@ -13,6 +13,7 @@ interface Side {
   iteration: number | null;
   recommendation: Recommendation | null;
   layout: Layout | null;
+  failed?: boolean;
 }
 
 const EMPTY_SIDE: Side = { iteration: null, recommendation: null, layout: null };
@@ -34,15 +35,25 @@ export function CompareDesignsPage() {
   const [right, setRight] = useState<Side>(EMPTY_SIDE);
   const [notFound, setNotFound] = useState(false);
 
+  // The iteration last asked for, per side: a slower, older response for
+  // the same side is dropped instead of overwriting the newer pick.
+  const wanted = useRef(new Map<(s: Side) => void, number>());
   const loadSide = useCallback(
     async (iteration: number, setSide: (s: Side) => void) => {
-      const [recRes, layoutRes] = await Promise.all([
-        api.get<{ recommendation: Recommendation }>(
-          `/api/sessions/${sessionId}/recommendation?iteration=${iteration}`
-        ),
-        api.get<{ layout: Layout }>(`/api/sessions/${sessionId}/layout?iteration=${iteration}`),
-      ]);
-      setSide({ iteration, recommendation: recRes.recommendation, layout: layoutRes.layout });
+      wanted.current.set(setSide, iteration);
+      let next: Side;
+      try {
+        const [recRes, layoutRes] = await Promise.all([
+          api.get<{ recommendation: Recommendation }>(
+            `/api/sessions/${sessionId}/recommendation?iteration=${iteration}`
+          ),
+          api.get<{ layout: Layout }>(`/api/sessions/${sessionId}/layout?iteration=${iteration}`),
+        ]);
+        next = { iteration, recommendation: recRes.recommendation, layout: layoutRes.layout };
+      } catch {
+        next = { iteration, recommendation: null, layout: null, failed: true };
+      }
+      if (wanted.current.get(setSide) === iteration) setSide(next);
     },
     [sessionId]
   );
@@ -217,6 +228,11 @@ function CompareColumn({
 
           {side.layout.floorplan_svg && <FloorPlanView key={side.iteration} svg={side.layout.floorplan_svg} animate />}
         </>
+      ) : side.failed ? (
+        <p className="auth-form__error" role="alert">
+          <Icon name="alert" size={16} />
+          Couldn't load iteration {side.iteration}. Pick another iteration, or refresh to retry.
+        </p>
       ) : (
         <Skeleton className="skeleton--block" />
       )}
